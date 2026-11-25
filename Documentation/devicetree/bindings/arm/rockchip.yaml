@@ -369,6 +369,16 @@ properties:
           - const: geniatech,xpi-3128
           - const: rockchip,rk3128
 
+      - description: GL.iNet Comet (RM1)
+        items:
+          - const: glinet,rm1
+          - const: rockchip,rv1126
+
+      - description: GL.iNet Comet (RM1PE)
+        items:
+          - const: glinet,rm1pe
+          - const: rockchip,rv1126b
+
       - description: Google Bob (Asus Chromebook Flip C101PA)
         items:
           - const: google,bob-rev13
