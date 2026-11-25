@@ -30,6 +30,7 @@ select:
           - rockchip,rk3588-gmac
           - rockchip,rv1108-gmac
           - rockchip,rv1126-gmac
+          - rockchip,rv1126b-gmac
   required:
     - compatible
 
@@ -55,6 +56,7 @@ properties:
               - rockchip,rk3576-gmac
               - rockchip,rk3588-gmac
               - rockchip,rv1126-gmac
+              - rockchip,rv1126b-gmac
           - const: snps,dwmac-4.20a
 
   interrupts:
@@ -135,6 +137,7 @@ allOf:
             enum:
               - rockchip,rk3576-gmac
               - rockchip,rk3588-gmac
+              - rockchip,rv1126b-gmac
     then:
       required:
         - rockchip,php-grf
