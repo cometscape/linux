@@ -1147,6 +1147,121 @@ static const struct rk_gmac_ops rk3576_ops = {
 	},
 };
 
+/* vi_grf */
+#define RV1126B_VI_GRF_GMAC_CON0		0x50050
+
+#define RV1126B_GMAC_PHY_INTF_SEL_RGMII		GRF_CLR_BIT(3)
+#define RV1126B_GMAC_PHY_INTF_SEL_RMII		GRF_BIT(3)
+
+#define RV1126B_GMAC_CLK_RMII_GATE		GRF_BIT(4)
+#define RV1126B_GMAC_CLK_RMII_NOGATE		GRF_CLR_BIT(4)
+
+#define RV1126B_GMAC_CLK_RMII_DIV2		GRF_BIT(5)
+#define RV1126B_GMAC_CLK_RMII_DIV20		GRF_CLR_BIT(5)
+
+#define RV1126B_GMAC_CLK_RGMII_DIV1		(GRF_CLR_BIT(6) | GRF_CLR_BIT(5))
+#define RV1126B_GMAC_CLK_RGMII_DIV5		(GRF_BIT(6) | GRF_BIT(5))
+#define RV1126B_GMAC_CLK_RGMII_DIV50		(GRF_BIT(6) | GRF_CLR_BIT(5))
+
+#define RV1126B_GMAC_CLK_SELECT_CRU		GRF_CLR_BIT(7)
+#define RV1126B_GMAC_CLK_SELECT_IO		GRF_BIT(7)
+
+/* php_grf (ioc) */
+#define RV1126B_IOC_GRF_GMACIO_M0_CON0		0x38ba0
+#define RV1126B_IOC_GRF_GMACIO_M0_CON1		0x38ba4
+#define RV1126B_IOC_GRF_GMACIO_M1_CON0		0x30ba8
+#define RV1126B_IOC_GRF_GMACIO_M1_CON1		0x30bac
+
+#define RV1126B_GMAC_RXCLK_DLY_ENABLE		GRF_BIT(1)
+#define RV1126B_GMAC_RXCLK_DLY_DISABLE		GRF_CLR_BIT(1)
+#define RV1126B_GMAC_TXCLK_DLY_ENABLE		GRF_BIT(0)
+#define RV1126B_GMAC_TXCLK_DLY_DISABLE		GRF_CLR_BIT(0)
+
+#define RV1126B_GMAC_CLK_RX_DL_CFG(val)		HIWORD_UPDATE(val, 0x7f, 8)
+#define RV1126B_GMAC_CLK_TX_DL_CFG(val)		HIWORD_UPDATE(val, 0x7f, 0)
+
+static void rv1126b_set_to_rgmii(struct rk_priv_data *bsp_priv,
+				 int tx_delay, int rx_delay)
+{
+	struct device *dev = bsp_priv->dev;
+
+	if (IS_ERR(bsp_priv->grf) || IS_ERR(bsp_priv->php_grf)) {
+		dev_err(dev, "Missing rockchip,grf or rockchip,php_grf property\n");
+		return;
+	}
+
+	regmap_write(bsp_priv->grf, RV1126B_VI_GRF_GMAC_CON0,
+		     RV1126B_GMAC_PHY_INTF_SEL_RGMII);
+
+	/* m0 && m1 delay enabled */
+	regmap_write(bsp_priv->php_grf, RV1126B_IOC_GRF_GMACIO_M0_CON1,
+		     DELAY_ENABLE(RV1126B, tx_delay, rx_delay));
+	regmap_write(bsp_priv->php_grf, RV1126B_IOC_GRF_GMACIO_M1_CON1,
+		     DELAY_ENABLE(RV1126B, tx_delay, rx_delay));
+
+	/* m0 && m1 delay value */
+	regmap_write(bsp_priv->php_grf, RV1126B_IOC_GRF_GMACIO_M0_CON0,
+		     RV1126B_GMAC_CLK_TX_DL_CFG(tx_delay) |
+		     RV1126B_GMAC_CLK_RX_DL_CFG(rx_delay));
+	regmap_write(bsp_priv->php_grf, RV1126B_IOC_GRF_GMACIO_M1_CON0,
+		     RV1126B_GMAC_CLK_TX_DL_CFG(tx_delay) |
+		     RV1126B_GMAC_CLK_RX_DL_CFG(rx_delay));
+}
+
+static void rv1126b_set_to_rmii(struct rk_priv_data *bsp_priv)
+{
+	struct device *dev = bsp_priv->dev;
+
+	if (IS_ERR(bsp_priv->grf)) {
+		dev_err(dev, "%s: Missing rockchip,grf property\n", __func__);
+		return;
+	}
+
+	regmap_write(bsp_priv->grf, RV1126B_VI_GRF_GMAC_CON0,
+		     RV1126B_GMAC_PHY_INTF_SEL_RMII |
+		     RV1126B_GMAC_CLK_RMII_DIV2);
+}
+
+static const struct rk_reg_speed_data rv1126b_reg_speed_data = {
+	.rgmii_10 = RV1126B_GMAC_CLK_RGMII_DIV50,
+	.rgmii_100 = RV1126B_GMAC_CLK_RGMII_DIV5,
+	.rgmii_1000 = RV1126B_GMAC_CLK_RGMII_DIV1,
+	.rmii_10 = RV1126B_GMAC_CLK_RMII_DIV20,
+	.rmii_100 = RV1126B_GMAC_CLK_RMII_DIV2,
+};
+
+static int rv1126b_set_gmac_speed(struct rk_priv_data *bsp_priv,
+				  phy_interface_t interface, int speed)
+{
+	return rk_set_reg_speed(bsp_priv, &rv1126b_reg_speed_data,
+				RV1126B_VI_GRF_GMAC_CON0, interface, speed);
+}
+
+static void rv1126b_set_clock_selection(struct rk_priv_data *bsp_priv,
+					bool input, bool enable)
+{
+	unsigned int val = input ? RV1126B_GMAC_CLK_SELECT_IO :
+				   RV1126B_GMAC_CLK_SELECT_CRU;
+
+	val |= enable ? RV1126B_GMAC_CLK_RMII_NOGATE :
+			RV1126B_GMAC_CLK_RMII_GATE;
+
+	regmap_write(bsp_priv->grf, RV1126B_VI_GRF_GMAC_CON0, val);
+}
+
+static const struct rk_gmac_ops rv1126b_ops = {
+	.set_to_rgmii = rv1126b_set_to_rgmii,
+	.set_to_rmii = rv1126b_set_to_rmii,
+	.set_speed = rv1126b_set_gmac_speed,
+	.set_clock_selection = rv1126b_set_clock_selection,
+	.php_grf_required = true,
+	.regs_valid = true,
+	.regs = {
+		0x21c70000, /* gmac */
+		0x0, /* sentinel */
+	},
+};
+
 /* sys_grf */
 #define RK3588_GRF_GMAC_CON7			0X031c
 #define RK3588_GRF_GMAC_CON8			0X0320
@@ -1818,6 +1933,7 @@ static const struct of_device_id rk_gmac_dwmac_match[] = {
 	{ .compatible = "rockchip,rk3588-gmac", .data = &rk3588_ops },
 	{ .compatible = "rockchip,rv1108-gmac", .data = &rv1108_ops },
 	{ .compatible = "rockchip,rv1126-gmac", .data = &rv1126_ops },
+	{ .compatible = "rockchip,rv1126b-gmac", .data = &rv1126b_ops },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, rk_gmac_dwmac_match);
