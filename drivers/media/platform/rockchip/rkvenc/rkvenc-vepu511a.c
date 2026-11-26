@@ -12,6 +12,7 @@
 #include <linux/device.h>
 #include <linux/io.h>
 #include <linux/sizes.h>
+#include <linux/videodev2.h>
 
 #include "rkvenc-vepu511a-golden.h"
 #include "rkvenc-vepu511a-regs.h"
@@ -132,6 +133,24 @@ static void vepu511a_rc(const struct rkvenc_frame *f, u32 *r)
 	img_set(r, VEPU511A_RC_TGT, 0);
 }
 
+static u32 vepu511a_src_fmt(u32 fourcc)
+{
+	switch (fourcc) {
+	case V4L2_PIX_FMT_YUYV:
+		return FIELD_PREP(VEPU511A_SRC_FMT_CFMT, VEPU511A_CFMT_YUYV422);
+	case V4L2_PIX_FMT_YVYU:
+		return FIELD_PREP(VEPU511A_SRC_FMT_CFMT, VEPU511A_CFMT_YUYV422) |
+		       VEPU511A_SRC_FMT_RBUV_SWAP;
+	case V4L2_PIX_FMT_UYVY:
+		return FIELD_PREP(VEPU511A_SRC_FMT_CFMT, VEPU511A_CFMT_UYVY422);
+	case V4L2_PIX_FMT_VYUY:
+		return FIELD_PREP(VEPU511A_SRC_FMT_CFMT, VEPU511A_CFMT_UYVY422) |
+		       VEPU511A_SRC_FMT_RBUV_SWAP;
+	default:	/* NV12, NV12M */
+		return FIELD_PREP(VEPU511A_SRC_FMT_CFMT, VEPU511A_CFMT_YUV420SP);
+	}
+}
+
 /* Everything that changes per frame, on top of the golden image. */
 static void vepu511a_frame_patch(const struct rkvenc_frame *f, u32 *r)
 {
@@ -146,7 +165,12 @@ static void vepu511a_frame_patch(const struct rkvenc_frame *f, u32 *r)
 	img_set(r, VEPU511A_SRC_STRD0, f->src.stride[0]);
 	img_set(r, VEPU511A_SRC_STRD1, f->src.stride[1]);
 
-	/* NV12: luma, then one interleaved chroma plane. */
+	/*
+	 * NV12: luma, then one interleaved chroma plane. Packed 4:2:2: one
+	 * plane (the core passes plane[1] == plane[0]); encoded as 4:2:0.
+	 */
+	img_set(r, VEPU511A_SRC_FMT, vepu511a_src_fmt(f->src.fourcc) |
+				    VEPU511A_SRC_FMT_OUT_420);
 	img_set(r, VEPU511A_ADR_SRC0, f->src.plane[0]);
 	img_set(r, VEPU511A_ADR_SRC1, f->src.plane[1]);
 	img_set(r, VEPU511A_ADR_SRC2, f->src.plane[1]);

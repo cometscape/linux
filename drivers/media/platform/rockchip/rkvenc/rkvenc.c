@@ -51,6 +51,7 @@
 
 static const struct rkvenc_variant rkvenc_variant_rv1126 = {
 	.vepu540 = false,
+	.yuv422_packed = true,
 	.ops = &rkvenc_vepu541_hw_ops,
 };
 
@@ -60,6 +61,7 @@ static const struct rkvenc_variant rkvenc_variant_rk3568 = {
 };
 
 static const struct rkvenc_variant rkvenc_variant_rv1126b = {
+	.yuv422_packed = true,
 	.ops = &rkvenc_vepu511a_hw_ops,
 };
 

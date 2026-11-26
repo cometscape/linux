@@ -7,6 +7,7 @@
  */
 
 #include <linux/math64.h>
+#include <linux/videodev2.h>
 
 #include "rkvenc-vepu541.h"
 
@@ -110,15 +111,32 @@ static void rkvenc_rc_build(const struct rkvenc_frame *f, u32 blocks,
 	rkvenc_img_l1(img, RKVENC_RC_ADJ1, adj1);
 }
 
+/* Source format codes and U/V swap as in Rockchip's MPP vepu5xx table. */
+static u32 rkvenc_src_fmt(u32 fourcc)
+{
+	switch (fourcc) {
+	case V4L2_PIX_FMT_YUYV:
+		return FIELD_PREP(RKVENC_SRC_FMT_CFMT, RKVENC_SRC_FMT_CFMT_YUYV422);
+	case V4L2_PIX_FMT_YVYU:
+		return FIELD_PREP(RKVENC_SRC_FMT_CFMT, RKVENC_SRC_FMT_CFMT_YUYV422) |
+		       RKVENC_SRC_FMT_RBUV_SWAP;
+	case V4L2_PIX_FMT_UYVY:
+		return FIELD_PREP(RKVENC_SRC_FMT_CFMT, RKVENC_SRC_FMT_CFMT_UYVY422);
+	case V4L2_PIX_FMT_VYUY:
+		return FIELD_PREP(RKVENC_SRC_FMT_CFMT, RKVENC_SRC_FMT_CFMT_UYVY422) |
+		       RKVENC_SRC_FMT_RBUV_SWAP;
+	default:	/* NV12, NV12M */
+		return FIELD_PREP(RKVENC_SRC_FMT_CFMT, RKVENC_SRC_FMT_CFMT_NV12);
+	}
+}
+
 static void rkvenc_buffers_build(const struct rkvenc_frame *f,
 				 struct rkvenc_img *img)
 {
 	const struct rkvenc_src *src = &f->src;
 	const struct rkvenc_bs *bs = &f->bs;
 
-	rkvenc_img_l1(img, RKVENC_SRC_FMT,
-		      FIELD_PREP(RKVENC_SRC_FMT_CFMT,
-				 RKVENC_SRC_FMT_CFMT_NV12));
+	rkvenc_img_l1(img, RKVENC_SRC_FMT, rkvenc_src_fmt(src->fourcc));
 	rkvenc_img_l1(img, RKVENC_SRC_PROC, RKVENC_SRC_PROC_TXA_EN);
 	rkvenc_img_l1(img, RKVENC_SRC_STRID,
 		      FIELD_PREP(RKVENC_SRC_STRID_STRD0, src->stride[0]) |

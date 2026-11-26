@@ -40,12 +40,21 @@ static inline struct rkvenc_ctx *fh_to_rkvenc_ctx(void *priv)
 struct rkvenc_fmt {
 	u32 fourcc;
 	u8 num_planes;
+	u8 packed_bpp;	/* bytes/pixel of a packed 4:2:2 format, else 0 */
 };
 
-/* OUTPUT (raw) formats: the engine only understands NV12. */
+/*
+ * OUTPUT (raw) formats: NV12 everywhere; packed 4:2:2 only on variants that
+ * take it (VEPU511A, VEPU541 on RV1126), which is what HDMI bridges and
+ * uStreamer capture.
+ */
 static const struct rkvenc_fmt rkvenc_output_fmts[] = {
-	{ V4L2_PIX_FMT_NV12, 1 },
-	{ V4L2_PIX_FMT_NV12M, 2 },
+	{ V4L2_PIX_FMT_NV12, 1, 0 },
+	{ V4L2_PIX_FMT_NV12M, 2, 0 },
+	{ V4L2_PIX_FMT_UYVY, 1, 2 },
+	{ V4L2_PIX_FMT_YUYV, 1, 2 },
+	{ V4L2_PIX_FMT_VYUY, 1, 2 },
+	{ V4L2_PIX_FMT_YVYU, 1, 2 },
 };
 
 /* CAPTURE (coded) formats. */
@@ -63,6 +72,22 @@ rkvenc_find_fmt(const struct rkvenc_fmt *fmts, unsigned int n, u32 fourcc)
 		if (fmts[i].fourcc == fourcc)
 			return &fmts[i];
 	return NULL;
+}
+
+static bool rkvenc_out_fmt_supported(const struct rkvenc_dev *dev,
+				     const struct rkvenc_fmt *fmt)
+{
+	return !fmt->packed_bpp || dev->variant->yuv422_packed;
+}
+
+static const struct rkvenc_fmt *
+rkvenc_find_out_fmt(const struct rkvenc_dev *dev, u32 fourcc)
+{
+	const struct rkvenc_fmt *fmt;
+
+	fmt = rkvenc_find_fmt(rkvenc_output_fmts,
+			      ARRAY_SIZE(rkvenc_output_fmts), fourcc);
+	return fmt && rkvenc_out_fmt_supported(dev, fmt) ? fmt : NULL;
 }
 
 static bool rkvenc_is_h264(u32 fourcc)
@@ -102,8 +127,10 @@ static void rkvenc_apply_ctrls(struct rkvenc_ctx *ctx)
 	c->gop_size = rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_GOP_SIZE);
 	c->i_period = rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_H264_I_PERIOD);
 	c->header_mode = rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_HEADER_MODE);
+	/* REPEAT_SEQ_HEADER (uStreamer, RPi codec) means the same here. */
 	c->prepend_spspps =
-		rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR);
+		rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR) ||
+		rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_REPEAT_SEQ_HEADER);
 
 	if (h264) {
 		c->profile = rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_H264_PROFILE);
@@ -224,6 +251,9 @@ static u32 rkvenc_output_plane_size(struct rkvenc_ctx *ctx, unsigned int plane)
 	u32 bpl = ctx->bytesperline;
 	u32 h = ctx->height;
 
+	/* Packed 4:2:2: one plane of bpl * h (bpl already counts 2 B/px). */
+	if (ctx->src_packed_bpp)
+		return bpl * h;
 	/* NV12: luma + interleaved chroma share the buffer; the chroma
 	 * starts at bpl * h. NV12M: two distinct planes. */
 	if (ctx->src_num_planes == 1)
@@ -257,9 +287,7 @@ static int rkvenc_queue_setup(struct vb2_queue *vq, unsigned int *num_buffers,
 	u32 size;
 
 	if (V4L2_TYPE_IS_OUTPUT(vq->type)) {
-		fmt = rkvenc_find_fmt(rkvenc_output_fmts,
-				      ARRAY_SIZE(rkvenc_output_fmts),
-				      ctx->src_fourcc);
+		fmt = rkvenc_find_out_fmt(ctx->dev, ctx->src_fourcc);
 		if (!fmt)
 			return -EINVAL;
 		*num_planes = fmt->num_planes;
@@ -484,13 +512,16 @@ static void rkvenc_device_run(void *priv)
 	f.codec = ctx->codec;
 	f.intra = idr;
 	f.referenced = true;
+	f.src.fourcc = ctx->src_fourcc;
 	f.src.width = ctx->width;
 	f.src.height = ctx->height;
 	f.src.stride[0] = ctx->bytesperline;
 	f.src.stride[1] = ctx->bytesperline;
 	f.src.plane[0] = lower_32_bits(
 		vb2_dma_contig_plane_dma_addr(&src->vb2_buf, 0));
-	if (ctx->src_num_planes == 1)
+	if (ctx->src_packed_bpp)
+		f.src.plane[1] = f.src.plane[0];	/* single packed plane */
+	else if (ctx->src_num_planes == 1)
 		f.src.plane[1] = f.src.plane[0] + ctx->bytesperline * ctx->height;
 	else
 		f.src.plane[1] = lower_32_bits(
@@ -629,12 +660,16 @@ static int rkvenc_init_ctrls(struct rkvenc_ctx *ctx)
 	v4l2_ctrl_new_std(hdl, &rkvenc_ctrl_ops,
 			  V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR,
 			  0, 1, 1, 0);
+	v4l2_ctrl_new_std(hdl, &rkvenc_ctrl_ops,
+			  V4L2_CID_MPEG_VIDEO_REPEAT_SEQ_HEADER,
+			  0, 1, 1, 0);
 
 	/* H.264 specific. */
 	v4l2_ctrl_new_std_menu(hdl, &rkvenc_ctrl_ops,
 			       V4L2_CID_MPEG_VIDEO_H264_PROFILE,
 			       V4L2_MPEG_VIDEO_H264_PROFILE_HIGH,
 			       ~((1 << V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE) |
+				 (1 << V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE) |
 				 (1 << V4L2_MPEG_VIDEO_H264_PROFILE_MAIN) |
 				 (1 << V4L2_MPEG_VIDEO_H264_PROFILE_HIGH)),
 			       V4L2_MPEG_VIDEO_H264_PROFILE_HIGH);
@@ -758,16 +793,27 @@ static int rkvenc_querycap(struct file *file, void *priv,
 static int rkvenc_enum_fmt(struct file *file, void *priv,
 			   struct v4l2_fmtdesc *f, bool capture)
 {
-	const struct rkvenc_fmt *fmts = capture ? rkvenc_capture_fmts
-						: rkvenc_output_fmts;
-	unsigned int n = capture ? ARRAY_SIZE(rkvenc_capture_fmts)
-				 : ARRAY_SIZE(rkvenc_output_fmts);
+	struct rkvenc_ctx *ctx = fh_to_rkvenc_ctx(file->private_data);
+	unsigned int i, idx = 0;
 
-	if (f->index >= n)
-		return -EINVAL;
-	f->pixelformat = fmts[f->index].fourcc;
-	f->flags = 0;
-	return 0;
+	if (capture) {
+		if (f->index >= ARRAY_SIZE(rkvenc_capture_fmts))
+			return -EINVAL;
+		f->pixelformat = rkvenc_capture_fmts[f->index].fourcc;
+		f->flags = 0;
+		return 0;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(rkvenc_output_fmts); i++) {
+		if (!rkvenc_out_fmt_supported(ctx->dev, &rkvenc_output_fmts[i]))
+			continue;
+		if (idx++ == f->index) {
+			f->pixelformat = rkvenc_output_fmts[i].fourcc;
+			f->flags = 0;
+			return 0;
+		}
+	}
+	return -EINVAL;
 }
 
 static int rkvenc_enum_fmt_vid_out(struct file *file, void *priv,
@@ -788,9 +834,7 @@ static void rkvenc_try_fmt_vid_out(struct rkvenc_ctx *ctx, struct v4l2_format *f
 	const struct rkvenc_fmt *fmt;
 	u32 bpl;
 
-	fmt = rkvenc_find_fmt(rkvenc_output_fmts,
-			      ARRAY_SIZE(rkvenc_output_fmts),
-			      pix->pixelformat);
+	fmt = rkvenc_find_out_fmt(ctx->dev, pix->pixelformat);
 	if (!fmt) {
 		fmt = &rkvenc_output_fmts[0];
 		pix->pixelformat = fmt->fourcc;
@@ -802,6 +846,12 @@ static void rkvenc_try_fmt_vid_out(struct rkvenc_ctx *ctx, struct v4l2_format *f
 	pix->num_planes = fmt->num_planes;
 
 	bpl = ALIGN(pix->width, 16);
+	if (fmt->packed_bpp) {
+		bpl *= fmt->packed_bpp;
+		pix->plane_fmt[0].bytesperline = bpl;
+		pix->plane_fmt[0].sizeimage = bpl * pix->height;
+		return;
+	}
 	pix->plane_fmt[0].bytesperline = bpl;
 	if (fmt->num_planes == 2) {
 		pix->plane_fmt[0].sizeimage = bpl * pix->height;
@@ -874,6 +924,8 @@ static int rkvenc_s_fmt_vid_out(struct file *file, void *priv,
 	rkvenc_try_fmt_vid_out(ctx, f);
 	ctx->src_fourcc = f->fmt.pix_mp.pixelformat;
 	ctx->src_num_planes = f->fmt.pix_mp.num_planes;
+	ctx->src_packed_bpp =
+		rkvenc_find_out_fmt(ctx->dev, ctx->src_fourcc)->packed_bpp;
 	ctx->width = f->fmt.pix_mp.width;
 	ctx->height = f->fmt.pix_mp.height;
 	ctx->bytesperline = f->fmt.pix_mp.plane_fmt[0].bytesperline;

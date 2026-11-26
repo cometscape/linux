@@ -130,6 +130,7 @@ struct rkvenc_dvfs {
  */
 struct rkvenc_variant {
 	bool vepu540;
+	bool yuv422_packed;	/* takes YUYV/UYVY/YVYU/VYUY sources */
 	const struct rkvenc_hw_ops *ops;
 };
 
@@ -249,6 +250,7 @@ struct rkvenc_ctx {
 
 	/* OUTPUT (raw) format details. */
 	u32 src_num_planes;
+	u8 src_packed_bpp;	/* nonzero for packed 4:2:2 sources */
 
 	/* JOINED_WITH_1ST_FRAME header bookkeeping: once the first IDR
 	 * has prepended its parameter sets, no later IDR in this stream
