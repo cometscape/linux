@@ -386,6 +386,15 @@
 		clock-names = "apb_pclk";
 	};
 
+	rng: rng@ff500000 {
+		compatible = "rockchip,rv1126-rng", "rockchip,rk3568-rng";
+		reg = <0xff500000 0x1000>;
+		clocks = <&cru CLK_CRYPTO_CORE>, <&cru HCLK_CRYPTO>;
+		clock-names = "core", "ahb";
+		resets = <&cru SRST_CRYPTO_CORE>;
+		status = "disabled";
+	};
+
 	i2c3: i2c@ff520000 {
 		compatible = "rockchip,rv1126-i2c", "rockchip,rk3399-i2c";
 		reg = <0xff520000 0x1000>;
