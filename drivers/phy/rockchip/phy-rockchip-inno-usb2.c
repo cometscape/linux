@@ -1514,6 +1514,52 @@ static int rk3128_usb2phy_tuning(struct rockchip_usb2phy *rphy)
 				BIT(2) << BIT_WRITEABLE_SHIFT | 0);
 }
 
+/* bvalid/id debounce: 10 ms at the 100 MHz GRF pclk */
+#define RV1126B_FILTER_COUNTER	0xf4240
+
+static void rv1126b_phy_update(void __iomem *reg, u32 mask, u32 val)
+{
+	writel((readl(reg) & ~mask) | val, reg);
+}
+
+static int rv1126b_usb2phy_tuning(struct rockchip_usb2phy *rphy)
+{
+	struct platform_device *pdev = to_platform_device(rphy->dev);
+	static const unsigned int port_base[] = { 0x0000, 0x0400 }; /* otg, host */
+	void __iomem *base;
+	unsigned int i;
+	int ret;
+
+	/*
+	 * The analog trims and the VBUS level detector are in the PHY's own
+	 * register block; the port control/status registers are in the GRF.
+	 */
+	base = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(base))
+		return PTR_ERR(base);
+
+	for (i = 0; i < ARRAY_SIZE(port_base); i++) {
+		void __iomem *b = base + port_base[i];
+
+		/* Differential receiver off by default to save power */
+		rv1126b_phy_update(b + 0x0030, BIT(2), 0);
+		/* Pre-emphasis during the non-chirp phase */
+		rv1126b_phy_update(b + 0x0000, GENMASK(2, 0), 0x04);
+		/* HS eye height 425 mV (default 400 mV) */
+		rv1126b_phy_update(b + 0x0030, GENMASK(6, 4), 0x05 << 4);
+		/* Rx squelch trigger point 112.5 mV */
+		rv1126b_phy_update(b + 0x0004, GENMASK(7, 5), 0);
+		rv1126b_phy_update(b + 0x0008, BIT(0), 0);
+	}
+
+	/* OTG port bvalid comes from the VBUSDET pin: enable level detection */
+	rv1126b_phy_update(base + 0x003c, BIT(7), 0);
+
+	ret = regmap_write(rphy->grf, 0x10088, RV1126B_FILTER_COUNTER);
+	ret |= regmap_write(rphy->grf, 0x1008c, RV1126B_FILTER_COUNTER);
+	return ret;
+}
+
 static int rk3576_usb2phy_tuning(struct rockchip_usb2phy *rphy)
 {
 	int ret;
@@ -2243,6 +2289,58 @@ static const struct rockchip_usb2phy_cfg rk3588_phy_cfgs[] = {
 	{ /* sentinel */ }
 };
 
+static const struct rockchip_usb2phy_cfg rv1126b_phy_cfgs[] = {
+	{
+		.reg = 0x21400000,
+		.num_ports	= 2,
+		.phy_tuning	= rv1126b_usb2phy_tuning,
+		.clkout_ctl	= { 0x10028, 3, 3, 1, 0 },
+		.port_cfgs	= {
+			[USB2PHY_PORT_OTG] = {
+				.phy_sus	= { 0x10020, 8, 0, 0, 0x1d1 },
+				.bvalid_det_en	= { 0x10074, 2, 2, 0, 1 },
+				.bvalid_det_st	= { 0x10078, 2, 2, 0, 1 },
+				.bvalid_det_clr = { 0x1007c, 2, 2, 0, 1 },
+				.idfall_det_en	= { 0x10074, 5, 5, 0, 1 },
+				.idfall_det_st	= { 0x10078, 5, 5, 0, 1 },
+				.idfall_det_clr = { 0x1007c, 5, 5, 0, 1 },
+				.idrise_det_en	= { 0x10074, 4, 4, 0, 1 },
+				.idrise_det_st	= { 0x10078, 4, 4, 0, 1 },
+				.idrise_det_clr = { 0x1007c, 4, 4, 0, 1 },
+				.ls_det_en	= { 0x10074, 0, 0, 0, 1 },
+				.ls_det_st	= { 0x10078, 0, 0, 0, 1 },
+				.ls_det_clr	= { 0x1007c, 0, 0, 0, 1 },
+				.utmi_avalid	= { 0x10110, 1, 1, 0, 1 },
+				.utmi_bvalid	= { 0x10110, 0, 0, 0, 1 },
+				.utmi_id	= { 0x10110, 6, 6, 0, 1 },
+				.utmi_ls	= { 0x10110, 5, 4, 0, 1 },
+			},
+			[USB2PHY_PORT_HOST] = {
+				.phy_sus	= { 0x1001c, 8, 0, 0x1d2, 0x1d1 },
+				.ls_det_en	= { 0x10090, 0, 0, 0, 1 },
+				.ls_det_st	= { 0x10094, 0, 0, 0, 1 },
+				.ls_det_clr	= { 0x10098, 0, 0, 0, 1 },
+				.utmi_ls	= { 0x10110, 13, 12, 0, 1 },
+				.utmi_hstdet	= { 0x10110, 15, 15, 0, 1 },
+			}
+		},
+		.chg_det = {
+			/* charge-detect mode during detection, normal after (BSP chg_mode) */
+			.opmode		= { 0x10020, 8, 0, 0x1d7, 0 },
+			.cp_det		= { 0x10110, 19, 19, 0, 1 },
+			.dcp_det	= { 0x10110, 18, 18, 0, 1 },
+			.dp_det		= { 0x10110, 20, 20, 0, 1 },
+			.idm_sink_en	= { 0x1002c, 1, 1, 0, 1 },
+			.idp_sink_en	= { 0x1002c, 0, 0, 0, 1 },
+			.idp_src_en	= { 0x1002c, 2, 2, 0, 1 },
+			.rdm_pdwn_en	= { 0x1002c, 3, 3, 0, 1 },
+			.vdm_src_en	= { 0x1002c, 5, 5, 0, 1 },
+			.vdp_src_en	= { 0x1002c, 4, 4, 0, 1 },
+		},
+	},
+	{ /* sentinel */ }
+};
+
 static const struct rockchip_usb2phy_cfg rv1108_phy_cfgs[] = {
 	{
 		.reg = 0x100,
@@ -2299,6 +2397,7 @@ static const struct of_device_id rockchip_usb2phy_dt_match[] = {
 	{ .compatible = "rockchip,rk3576-usb2phy", .data = &rk3576_phy_cfgs },
 	{ .compatible = "rockchip,rk3588-usb2phy", .data = &rk3588_phy_cfgs },
 	{ .compatible = "rockchip,rv1108-usb2phy", .data = &rv1108_phy_cfgs },
+	{ .compatible = "rockchip,rv1126b-usb2phy", .data = &rv1126b_phy_cfgs },
 	{}
 };
 MODULE_DEVICE_TABLE(of, rockchip_usb2phy_dt_match);
