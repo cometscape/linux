@@ -77,6 +77,22 @@ config PHY_ROCKCHIP_INNO_DSIDPHY
 	  Enable this to support the Rockchip MIPI/LVDS/TTL PHY with
 	  Innosilicon IP block.
 
+config PHY_ROCKCHIP_MIPI_RX
+	tristate "Rockchip RV1126 MIPI CSI RX D-PHY Driver"
+	depends on VIDEO_DEV
+	depends on ARCH_ROCKCHIP && OF
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_FWNODE
+	help
+	  Enable this to support the Rockchip RV1126 MIPI CSI receiver
+	  D-PHY ("rockchip,rv1126-csi-dphy"). It is a V4L2 sub-device
+	  sitting between the sensor/bridge and the mipi-csi2 host of the
+	  rkcif capture path.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called phy-rockchip-mipi-rx.
+
 config PHY_ROCKCHIP_NANENG_COMBO_PHY
 	tristate "Rockchip NANENG COMBO PHY Driver"
 	depends on ARCH_ROCKCHIP && OF
