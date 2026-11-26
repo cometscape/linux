@@ -174,6 +174,12 @@ PNAME(mux_i2s1_out2io_p)		= { "mclk_i2s1", "xin12m" };
 PNAME(mux_i2s2_p)			= { "mclk_i2s2_div", "mclk_i2s2_fracdiv", "i2s2_mclkin", "xin12m" };
 PNAME(mux_i2s2_out2io_p)		= { "mclk_i2s2", "xin12m" };
 PNAME(mux_gpll_cpll_xin24m_p)		= { "gpll", "cpll", "xin24m" };
+PNAME(mux_gpll_cpll_hpll_p)		= { "gpll", "cpll", "hpll" };
+PNAME(mux_gpll_usb480m_p)		= { "gpll", "usb480m" };
+PNAME(mux_aclk_pdvi_p)			= { "aclk_pdvi_div", "aclk_pdvi_np5" };
+PNAME(mux_aclk_pdvi_src_p)		= { "aclk_pdvi_src" };
+PNAME(mux_cif_out2io_p)			= { "xin24m", "clk_cif_out2io_div", "clk_cif_out2io_fracdiv" };
+PNAME(mux_mipicsi_out2io_p)		= { "xin24m", "clk_mipicsi_out2io_div", "clk_mipicsi_out2io_fracdiv" };
 PNAME(mux_audpwm_p)			= { "sclk_audpwm_div", "sclk_audpwm_fracdiv", "xin24m" };
 PNAME(mux_dclk_vop_p)			= { "dclk_vop_div", "dclk_vop_fracdiv", "xin24m" };
 PNAME(mux_cpll_gpll_hpll_p) = { "cpll", "gpll", "hpll" };
@@ -265,6 +271,14 @@ static struct rockchip_clk_branch rv1126_audpwm_fracmux __initdata =
 static struct rockchip_clk_branch rv1126_dclk_vop_fracmux __initdata =
 	MUX(DCLK_VOP_MUX, "dclk_vop_mux", mux_dclk_vop_p, CLK_SET_RATE_PARENT,
 	    RV1126_CLKSEL_CON(47), 10, 2, MFLAGS);
+
+static struct rockchip_clk_branch rv1126_cif_out2io_fracmux __initdata =
+	MUX(CLK_CIF_OUT_MUX, "clk_cif_out2io_mux", mux_cif_out2io_p, CLK_SET_RATE_PARENT,
+	    RV1126_CLKSEL_CON(50), 14, 2, MFLAGS);
+
+static struct rockchip_clk_branch rv1126_mipicsi_out2io_fracmux __initdata =
+	MUX(CLK_MIPICSI_OUT_MUX, "clk_mipicsi_out2io_mux", mux_mipicsi_out2io_p, CLK_SET_RATE_PARENT,
+	    RV1126_CLKSEL_CON(73), 10, 2, MFLAGS);
 
 static struct rockchip_clk_branch rv1126_clk_pmu_branches[] __initdata = {
 	/*
@@ -805,6 +819,70 @@ static struct rockchip_clk_branch rv1126_clk_branches[] __initdata = {
 		  RV1126_CLKGATE_CON(12), 9, GFLAGS),
 
 	/*
+	 * Clock-Architecture Diagram 10
+	 */
+	/* PD_VI */
+	/*
+	 * One mux in CLKSEL_CON(49) feeds two dividers: a plain one and the
+	 * "np5" half divider, whose field is in CLKSEL_CON(76). aclk_pdvi
+	 * then selects between the two.
+	 */
+	MUX(0, "aclk_pdvi_src", mux_cpll_gpll_hpll_p, 0,
+			RV1126_CLKSEL_CON(49), 6, 2, MFLAGS),
+	COMPOSITE_NOMUX(ACLK_PDVI_DIV, "aclk_pdvi_div", "aclk_pdvi_src", 0,
+			RV1126_CLKSEL_CON(49), 0, 5, DFLAGS,
+			RV1126_CLKGATE_CON(15), 0, GFLAGS),
+	COMPOSITE_HALFDIV_OFFSET(ACLK_PDVI_NP5, "aclk_pdvi_np5",
+			mux_aclk_pdvi_src_p, 0,
+			0, 0, 0, 0,
+			RV1126_CLKSEL_CON(76), 0, 5, DFLAGS,
+			RV1126_CLKGATE_CON(16), 13, GFLAGS),
+	MUX(ACLK_PDVI, "aclk_pdvi", mux_aclk_pdvi_p, CLK_SET_RATE_PARENT | CLK_OPS_PARENT_ENABLE,
+			RV1126_CLKSEL_CON(76), 5, 1, MFLAGS),
+	COMPOSITE_NOMUX(HCLK_PDVI, "hclk_pdvi", "aclk_pdvi", 0,
+			RV1126_CLKSEL_CON(49), 8, 5, DFLAGS,
+			RV1126_CLKGATE_CON(15), 1, GFLAGS),
+	COMPOSITE_NOMUX(PCLK_PDVI, "pclk_pdvi", "aclk_pdvi", 0,
+			RV1126_CLKSEL_CON(50), 8, 5, DFLAGS,
+			RV1126_CLKGATE_CON(15), 2, GFLAGS),
+	GATE(ACLK_CIF, "aclk_cif", "aclk_pdvi", 0,
+			RV1126_CLKGATE_CON(15), 9, GFLAGS),
+	GATE(HCLK_CIF, "hclk_cif", "hclk_pdvi", 0,
+			RV1126_CLKGATE_CON(15), 10, GFLAGS),
+	COMPOSITE(DCLK_CIF, "dclk_cif", mux_gpll_cpll_hpll_p, 0,
+			RV1126_CLKSEL_CON(51), 6, 2, MFLAGS, 0, 5, DFLAGS,
+			RV1126_CLKGATE_CON(15), 11, GFLAGS),
+	COMPOSITE(CLK_CIF_OUT_DIV, "clk_cif_out2io_div", mux_gpll_usb480m_p, 0,
+			RV1126_CLKSEL_CON(51), 15, 1, MFLAGS, 8, 6, DFLAGS,
+			RV1126_CLKGATE_CON(15), 12, GFLAGS),
+	COMPOSITE_FRACMUX(CLK_CIF_OUT_FRACDIV, "clk_cif_out2io_fracdiv", "clk_cif_out2io_div",
+			CLK_SET_RATE_PARENT,
+			RV1126_CLKSEL_CON(52), 0,
+			RV1126_CLKGATE_CON(15), 13, GFLAGS,
+			&rv1126_cif_out2io_fracmux),
+	GATE(CLK_CIF_OUT, "clk_cif_out2io", "clk_cif_out2io_mux", 0,
+			RV1126_CLKGATE_CON(15), 14, GFLAGS),
+	COMPOSITE(CLK_MIPICSI_OUT_DIV, "clk_mipicsi_out2io_div", mux_gpll_usb480m_p, 0,
+			RV1126_CLKSEL_CON(73), 8, 1, MFLAGS, 0, 5, DFLAGS,
+			RV1126_CLKGATE_CON(23), 5, GFLAGS),
+	COMPOSITE_FRACMUX(CLK_MIPICSI_OUT_FRACDIV, "clk_mipicsi_out2io_fracdiv",
+			"clk_mipicsi_out2io_div", CLK_SET_RATE_PARENT,
+			RV1126_CLKSEL_CON(74), 0,
+			RV1126_CLKGATE_CON(23), 6, GFLAGS,
+			&rv1126_mipicsi_out2io_fracmux),
+	GATE(CLK_MIPICSI_OUT, "clk_mipicsi_out2io", "clk_mipicsi_out2io_mux", 0,
+			RV1126_CLKGATE_CON(23), 7, GFLAGS),
+	GATE(PCLK_CSIHOST, "pclk_csihost", "pclk_pdvi", 0,
+			RV1126_CLKGATE_CON(15), 15, GFLAGS),
+	GATE(ACLK_CIFLITE, "aclk_ciflite", "aclk_pdvi", 0,
+			RV1126_CLKGATE_CON(16), 10, GFLAGS),
+	GATE(HCLK_CIFLITE, "hclk_ciflite", "hclk_pdvi", 0,
+			RV1126_CLKGATE_CON(16), 11, GFLAGS),
+	COMPOSITE(DCLK_CIFLITE, "dclk_ciflite", mux_gpll_cpll_hpll_p, 0,
+			RV1126_CLKSEL_CON(54), 14, 2, MFLAGS, 8, 5, DFLAGS,
+			RV1126_CLKGATE_CON(16), 12, GFLAGS),
+
+	/*
 	 * Clock-Architecture Diagram 12
 	 */
 	/* PD_PHP */
@@ -1014,6 +1092,17 @@ static struct rockchip_clk_branch rv1126_clk_branches[] __initdata = {
 	     RV1126_CLKGATE_CON(14), 4, GFLAGS),
 	GATE(0, "pclk_pdvo_niu", "pclk_pdvo", CLK_IGNORE_UNUSED,
 	     RV1126_CLKGATE_CON(14), 5, GFLAGS),
+
+	/*
+	 * Clock-Architecture Diagram 10
+	 */
+	/* PD_VI */
+	GATE(0, "aclk_pdvi_niu", "aclk_pdvi", CLK_IGNORE_UNUSED,
+			RV1126_CLKGATE_CON(15), 3, GFLAGS),
+	GATE(0, "hclk_pdvi_niu", "hclk_pdvi", CLK_IGNORE_UNUSED,
+			RV1126_CLKGATE_CON(15), 4, GFLAGS),
+	GATE(0, "pclk_pdvi_niu", "pclk_pdvi", CLK_IGNORE_UNUSED,
+			RV1126_CLKGATE_CON(15), 5, GFLAGS),
 
 	/*
 	 * Clock-Architecture Diagram 12
