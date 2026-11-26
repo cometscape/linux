@@ -625,6 +625,27 @@ static struct rockchip_clk_branch rv1126_clk_branches[] __initdata = {
 			RV1126_CLKGATE_CON(24), 2, GFLAGS),
 
 	/*
+	 * Clock-Architecture Diagram 5
+	 */
+	/* PD_CRYPTO */
+	COMPOSITE(ACLK_PDCRYPTO, "aclk_pdcrypto", mux_gpll_cpll_p, 0,
+			RV1126_CLKSEL_CON(4), 7, 1, MFLAGS, 0, 5, DFLAGS,
+			RV1126_CLKGATE_CON(4), 11, GFLAGS),
+	COMPOSITE_NOMUX(HCLK_PDCRYPTO, "hclk_pdcrypto", "aclk_pdcrypto", 0,
+			RV1126_CLKSEL_CON(4), 8, 5, DFLAGS,
+			RV1126_CLKGATE_CON(4), 12, GFLAGS),
+	GATE(ACLK_CRYPTO, "aclk_crypto", "aclk_pdcrypto", 0,
+			RV1126_CLKGATE_CON(3), 2, GFLAGS),
+	GATE(HCLK_CRYPTO, "hclk_crypto", "hclk_pdcrypto", 0,
+			RV1126_CLKGATE_CON(3), 3, GFLAGS),
+	COMPOSITE(CLK_CRYPTO_CORE, "aclk_crypto_core", mux_gpll_cpll_p, 0,
+			RV1126_CLKSEL_CON(7), 7, 1, MFLAGS, 0, 5, DFLAGS,
+			RV1126_CLKGATE_CON(3), 4, GFLAGS),
+	COMPOSITE(CLK_CRYPTO_PKA, "aclk_crypto_pka", mux_gpll_cpll_p, 0,
+			RV1126_CLKSEL_CON(7), 15, 1, MFLAGS, 8, 5, DFLAGS,
+			RV1126_CLKGATE_CON(3), 5, GFLAGS),
+
+	/*
 	 * Clock-Architecture Diagram 6
 	 */
 	/* PD_AUDIO */
@@ -964,6 +985,15 @@ static struct rockchip_clk_branch rv1126_clk_branches[] __initdata = {
 			RV1126_CLKGATE_CON(3), 9, GFLAGS),
 	GATE(0, "pclk_intmux", "pclk_pdbus", CLK_IGNORE_UNUSED,
 			RV1126_CLKGATE_CON(7), 14, GFLAGS),
+
+	/*
+	 * Clock-Architecture Diagram 5
+	 */
+	/* PD_CRYPTO */
+	GATE(0, "aclk_pdcrypto_niu", "aclk_pdcrypto", CLK_IGNORE_UNUSED,
+			RV1126_CLKGATE_CON(4), 13, GFLAGS),
+	GATE(0, "hclk_pdcrypto_niu", "hclk_pdcrypto", CLK_IGNORE_UNUSED,
+			RV1126_CLKGATE_CON(4), 14, GFLAGS),
 
 	/*
 	 * Clock-Architecture Diagram 6
