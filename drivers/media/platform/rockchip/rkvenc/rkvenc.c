@@ -23,7 +23,6 @@
 #include <media/v4l2-mem2mem.h>
 #include <media/videobuf2-dma-contig.h>
 
-#include "rkvenc-vepu541-regs.h"
 #include "rkvenc.h"
 
 /*
@@ -52,100 +51,54 @@
 
 static const struct rkvenc_variant rkvenc_variant_rv1126 = {
 	.vepu540 = false,
+	.ops = &rkvenc_vepu541_hw_ops,
 };
 
 static const struct rkvenc_variant rkvenc_variant_rk3568 = {
 	.vepu540 = true,
+	.ops = &rkvenc_vepu541_hw_ops,
 };
 
 /* rkvenc_hw_run(): build and program one frame, arm the watchdog. */
 int rkvenc_hw_run(struct rkvenc_dev *dev, const struct rkvenc_frame *f)
 {
-	struct rkvenc_img *img = &dev->img;
-	void __iomem *regs = dev->regs;
-	unsigned int a;
 	int ret;
 
-	ret = rkvenc_vepu541_img_build(f, img);
-	if (WARN_ON(ret))
-		return ret;
-
 	/*
-	 * INT_STA latches across a start; clear it first (lab harness
-	 * spec/11 4.1, design/02 7). The relaxed writes below are ordered
-	 * before the final ENC_STRT writel() (design/02 10.2 step 5).
+	 * A timed out job must not be judged by the previous status. Safe to
+	 * reset here: no interrupt can arrive before ops->run() starts the job.
 	 */
-	writel(RKVENC_INT_ALL, regs + RKVENC_INT_CLR);
-
-	/* L2 window, ascending, with address auto-increment (spec/01 2.2). */
-	writel(RKVENC_L2_FIRST | RKVENC_L2CFG_ADDR_AUTO_INC,
-	       regs + RKVENC_L2CFG_ADDR);
-	for (a = RKVENC_L2_FIRST; a <= img->l2_last; a += 4)
-		writel(img->l2[a / 4], regs + RKVENC_L2CFG_WDATA);
-
-	/*
-	 * L1 configuration, descending. Skip VERSION/ENC_STRT (below the
-	 * window), ENC_CLR and the gaps of spec/02 4, which
-	 * rkvenc_vepu541_l1_written() already excludes; ENC_CLR (0x008)
-	 * is intentionally omitted (design/02 10.2).
-	 */
-	for (a = RKVENC_L1_CFG_END - 4; a >= 0x00c; a -= 4)
-		if (rkvenc_vepu541_l1_written(a))
-			writel(img->l1[a / 4], regs + a);
-
-	/* A timed out job must not be judged by the previous status. */
 	dev->irq_sta = 0;
-	/* Order every relaxed write before the start (spec/01 5.4). */
-	writel(img->enc_strt, regs + RKVENC_ENC_STRT);
+
+	ret = dev->variant->ops->run(dev, f);
+	if (ret)
+		return ret;
 
 	schedule_delayed_work(&dev->watchdog,
 			      msecs_to_jiffies(RKVENC_WATCHDOG_MS));
 	return 0;
 }
 
+/* *int_sta is the RKVENC_EV_* mask latched by the hard IRQ. */
 void rkvenc_hw_status_read(struct rkvenc_dev *dev, u32 *int_sta, u32 *bytes,
 			   u32 *qp_sum)
 {
-	void __iomem *regs = dev->regs;
-
 	*int_sta = dev->irq_sta;
-	*bytes = FIELD_GET(RKVENC_ST_BSL_LEN, readl(regs + RKVENC_ST_BSL));
-	*qp_sum = readl(regs + RKVENC_ST_SSE_QP) & GENMASK(23, 0);
-}
-
-static bool rkvenc_hw_force_clear(struct rkvenc_dev *dev)
-{
-	void __iomem *regs = dev->regs;
-
-	writel(RKVENC_INT_ALL, regs + RKVENC_INT_MSK);
-	writel(RKVENC_ENC_CLR_FORCE, regs + RKVENC_ENC_CLR);
-	writel(0, regs + RKVENC_ENC_CLR);
-	writel(RKVENC_INT_ALL, regs + RKVENC_INT_CLR);
-	readl(regs + RKVENC_INT_STA);
-	writel(0, regs + RKVENC_INT_MSK);
-
-	return !(readl(regs + RKVENC_ST_ENC) & GENMASK(1, 0));
+	dev->variant->ops->result(dev, bytes, qp_sum);
 }
 
 void rkvenc_hw_recover(struct rkvenc_dev *dev)
 {
-	void __iomem *regs = dev->regs;
+	const struct rkvenc_hw_ops *ops = dev->variant->ops;
 
-	if (rkvenc_hw_force_clear(dev))
+	if (ops->force_clear(dev))
 		return;
 
 	dev_err(dev->dev, "job did not stop on force clear, resetting\n");
 
-	/*
-	 * Mask every source except safe-clear, clear all latched status
-	 * (design/02 13 step 1).
-	 */
-	writel(RKVENC_INT_ALL & ~RKVENC_INT_SCLR_DONE, regs + RKVENC_INT_MSK);
-	writel(RKVENC_INT_ALL, regs + RKVENC_INT_CLR);
-
 	/* Safe clear; wait for sclr_done through the hard-IRQ completion. */
 	reinit_completion(&dev->sclr_done);
-	writel(RKVENC_ENC_CLR_SAFE, regs + RKVENC_ENC_CLR);
+	ops->safe_clear_start(dev);
 	wait_for_completion_timeout(&dev->sclr_done,
 				    msecs_to_jiffies(RKVENC_SAFE_CLEAR_MS));
 
@@ -157,31 +110,27 @@ void rkvenc_hw_recover(struct rkvenc_dev *dev)
 	}
 
 	/* Re-enable all interrupt sources. */
-	writel(0, regs + RKVENC_INT_MSK);
+	ops->unmask_all(dev);
 }
 
-/* Hard IRQ: latch INT_STA, clear it, wake the threaded handler. */
+/* Hard IRQ: latch and clear the status, wake the threaded handler. */
 static irqreturn_t rkvenc_irq(int irq, void *priv)
 {
 	struct rkvenc_dev *dev = priv;
-	u32 sta;
+	u32 ev;
 
-	sta = readl(dev->regs + RKVENC_INT_STA);
-	if (!sta)
+	ev = dev->variant->ops->irq_ack(dev);
+	if (!ev)
 		return IRQ_NONE;
-
-	writel(sta, dev->regs + RKVENC_INT_CLR);
-	/* Read INT_STA back to flush the posted clear write (design/02 7). */
-	readl(dev->regs + RKVENC_INT_STA);
 
 	/*
 	 * If recovery is waiting on a safe clear, let it know (design/02 7
 	 * step 3). Harmless if nobody is waiting.
 	 */
-	if (sta & RKVENC_INT_SCLR_DONE)
+	if (ev & RKVENC_EV_SCLR)
 		complete(&dev->sclr_done);
 
-	dev->irq_sta = sta;
+	dev->irq_sta = ev;
 	return IRQ_WAKE_THREAD;
 }
 
@@ -224,7 +173,8 @@ static void rkvenc_finish_job(struct rkvenc_dev *dev, struct rkvenc_ctx *ctx,
 		if (avg_qp)
 			v4l2_ctrl_s_ctrl(avg_qp, qp_avg);
 	} else if (ctx->rc_active && !ctx->overflow_retried &&
-		   (int_sta & RKVENC_INT_ERRORS) == RKVENC_INT_OFLW) {
+		   (int_sta & (RKVENC_EV_OFLW | RKVENC_EV_ERROR)) ==
+		   RKVENC_EV_OFLW) {
 		/* The job stays running for the framework: the frame is retried */
 		dst = v4l2_m2m_next_dst_buf(ctx->m2m_ctx);
 		rkvenc_hw_recover(dev);
@@ -292,9 +242,9 @@ static irqreturn_t rkvenc_irq_thread(int irq, void *priv)
 
 	rkvenc_hw_status_read(dev, &int_sta, &bytes, &qp_sum);
 
-	/* Success iff frame done (bit 0) and no error bits 4..8 (design/02 7). */
-	if ((int_sta & RKVENC_INT_ENC_DONE) &&
-	    !(int_sta & RKVENC_INT_ERRORS))
+	/* Success iff frame done and no error, overflow included (design/02 7). */
+	if ((int_sta & RKVENC_EV_DONE) &&
+	    !(int_sta & (RKVENC_EV_OFLW | RKVENC_EV_ERROR)))
 		state = VB2_BUF_STATE_DONE;
 	else
 		state = VB2_BUF_STATE_ERROR;
@@ -382,7 +332,6 @@ static int rkvenc_probe(struct platform_device *pdev)
 	const struct rkvenc_variant *variant;
 	struct rkvenc_dev *rkvenc;
 	struct device *dev = &pdev->dev;
-	u32 ver, pic_size;
 	int ret, irq;
 
 	variant = of_device_get_match_data(dev);
@@ -443,36 +392,17 @@ static int rkvenc_probe(struct platform_device *pdev)
 	pm_runtime_enable(dev);
 
 	/*
-	 * Read VERSION to derive the size limit (design/03 step 6). Keep
-	 * the device on only for the read.
+	 * Let the backend identify the IP, set the size limits and allocate
+	 * its register image. Keep the device on only for that.
 	 */
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret)
-		return ret;
+		goto err_pm_disable;
 
-	ver = readl(rkvenc->regs + RKVENC_VERSION);
-	pic_size = (ver >> 12) & 0xf;
-	switch (pic_size) {
-	case 0:
-		rkvenc->max_width = 4096;
-		rkvenc->max_height = 2304;
-		break;
-	case 1:
-		rkvenc->max_width = 1920;
-		rkvenc->max_height = 1088;
-		break;
-	default:
-		dev_warn(dev, "unknown VERSION pic_size %u (0x%08x)\n",
-			 pic_size, ver);
-		rkvenc->max_width = 4096;
-		rkvenc->max_height = 2304;
-		break;
-	}
-	if (pic_size != 0)
-		dev_info(dev, "RKVENC VERSION 0x%08x (pic_size %u)\n",
-			 ver, pic_size);
-
+	ret = variant->ops->init(rkvenc);
 	pm_runtime_put(dev);
+	if (ret)
+		goto err_pm_disable;
 
 	ret = v4l2_device_register(dev, &rkvenc->v4l2_dev);
 	if (ret) {

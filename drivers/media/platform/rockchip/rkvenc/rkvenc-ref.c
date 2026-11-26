@@ -59,7 +59,8 @@ int rkvenc_ref_alloc(struct rkvenc_ctx *ctx)
 	if (ctx->slots_alloc)
 		return 0;
 
-	rkvenc_vepu541_slot_sizes(ctx->codec, ctx->width, ctx->height, sz);
+	ctx->dev->variant->ops->slot_sizes(ctx->codec, ctx->width, ctx->height,
+					   sz);
 
 	for (i = 0; i < RKVENC_SLOTS; i++) {
 		/* Reconstruction header. Body follows it with a 4 KiB step. */

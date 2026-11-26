@@ -54,6 +54,44 @@
 
 struct rkvenc_dev;
 
+/*
+ * Interrupt events, normalised by a backend's irq_ack() so the core's job,
+ * overflow-retry and recovery policy doesn't depend on any one register map.
+ */
+#define RKVENC_EV_DONE		BIT(0)	/* frame done */
+#define RKVENC_EV_SCLR		BIT(1)	/* safe clear done */
+#define RKVENC_EV_OFLW		BIT(2)	/* bitstream buffer overflow */
+#define RKVENC_EV_ERROR		BIT(3)	/* any other error */
+#define RKVENC_EV_OTHER		BIT(4)	/* ours, but none of the above */
+
+/**
+ * struct rkvenc_hw_ops - one encoder generation's register interface.
+ * @init:	probe time, device powered: check the IP, set dev->max_width/
+ *		max_height and allocate the backend's register image (dev->img).
+ * @run:	build the register image for @f, program it and start the job.
+ * @result:	read the encoded length and the QP sum of the finished job.
+ * @irq_ack:	read and clear the interrupt status (hard IRQ context);
+ *		return the RKVENC_EV_* events, 0 if the IRQ wasn't ours.
+ * @force_clear: stop any job; true if the core reports idle afterwards.
+ * @safe_clear_start: mask all but safe-clear, clear status, request a
+ *		safe clear (the core waits for RKVENC_EV_SCLR).
+ * @unmask_all:	re-enable every interrupt source after recovery.
+ * @slot_sizes:	reference/recon buffer sizes for a codec and frame size.
+ */
+struct rkvenc_hw_ops {
+	int (*init)(struct rkvenc_dev *dev);
+	int (*run)(struct rkvenc_dev *dev, const struct rkvenc_frame *f);
+	void (*result)(struct rkvenc_dev *dev, u32 *bytes, u32 *qp_sum);
+	u32 (*irq_ack)(struct rkvenc_dev *dev);
+	bool (*force_clear)(struct rkvenc_dev *dev);
+	void (*safe_clear_start)(struct rkvenc_dev *dev);
+	void (*unmask_all)(struct rkvenc_dev *dev);
+	void (*slot_sizes)(enum rkvenc_codec codec, u32 width, u32 height,
+			   struct rkvenc_slot_sizes *sz);
+};
+
+extern const struct rkvenc_hw_ops rkvenc_vepu541_hw_ops;
+
 struct rkvenc_dvfs {
 	struct devfreq *devfreq;
 	struct devfreq_dev_profile profile;
@@ -91,11 +129,13 @@ struct rkvenc_dvfs {
  */
 struct rkvenc_variant {
 	bool vepu540;
+	const struct rkvenc_hw_ops *ops;
 };
 
 /**
  * struct rkvenc_dev - device-wide state.
- * @img: register image of the single in-flight job (one job at a time).
+ * @img: backend register image of the single in-flight job (one job at a
+ *	 time); allocated and owned by variant->ops.
  */
 struct rkvenc_dev {
 	struct v4l2_device v4l2_dev;
@@ -112,7 +152,7 @@ struct rkvenc_dev {
 
 	const struct rkvenc_variant *variant;
 
-	struct rkvenc_img img;
+	void *img;		/* backend register image, from ops->init() */
 	struct rkvenc_dvfs dvfs;
 
 	struct mutex vdev_lock;		/* serialises the video node ioctls */
