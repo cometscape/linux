@@ -9,6 +9,17 @@ config PHY_ROCKCHIP_DP
 	help
 	  Enable this to support the Rockchip Display Port PHY.
 
+config PHY_ROCKCHIP_CSI2_DPHY
+	tristate "Rockchip CSI2 D-PHY Driver"
+	depends on VIDEO_DEV
+	depends on ARCH_ROCKCHIP && OF
+	select GENERIC_PHY
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_FWNODE
+	help
+	  Enable this to support the Rockchip MIPI CSI2 receiver D-PHY, used
+	  by the rkcif capture path (e.g. the RV1126B HDMI-RX pipeline).
+
 config PHY_ROCKCHIP_DPHY_RX0
 	tristate "Rockchip MIPI Synopsys DPHY RX0 driver"
 	depends on ARCH_ROCKCHIP || COMPILE_TEST
