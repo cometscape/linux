@@ -20,6 +20,7 @@
 
 	aliases {
 		ethernet0 = &gmac;
+		i2c1 = &i2c1;
 		gpio0 = &gpio0;
 		gpio1 = &gpio1;
 		gpio2 = &gpio2;
@@ -576,6 +577,26 @@
 			};
 		};
 
+		cam_clk0 {
+			/omit-if-no-ref/
+			cam_clk0_pins: cam-clk0-pins {
+				rockchip,pins =
+					/* cam_clk0_out (CLK_MIPI1_OUT2IO) */
+					<4 RK_PB1 3 &pcfg_pull_none>;
+			};
+		};
+
+		i2c1 {
+			/omit-if-no-ref/
+			i2c1m2_pins: i2c1m2-pins {
+				rockchip,pins =
+					/* i2c1_scl_m2 */
+					<4 RK_PA1 6 &pcfg_pull_none_smt>,
+					/* i2c1_sda_m2 */
+					<4 RK_PA0 6 &pcfg_pull_none_smt>;
+			};
+		};
+
 		pcfg_pull_up: pcfg-pull-up {
 			bias-pull-up;
 		};
@@ -583,6 +604,123 @@
 		pcfg_pull_none: pcfg-pull-none {
 			bias-disable;
 		};
+
+		pcfg_pull_none_smt: pcfg-pull-none-smt {
+			bias-disable;
+			input-schmitt-enable;
+		};
+	};
+
+	/*
+	 * HDMI-RX capture: i2c1, the MIPI CSI-2 receivers, the CSI2 D-PHYs and
+	 * the VICAP (rkcif), after Rockchip's BSP device tree. The ISP/VPSS
+	 * branch is left out.
+	 */
+
+	i2c1: i2c@21110000 {
+		compatible = "rockchip,rv1126b-i2c", "rockchip,rk3399-i2c";
+		reg = <0x21110000 0x1000>;
+		interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		clocks = <&cru CLK_I2C1>, <&cru PCLK_I2C1>;
+		clock-names = "i2c", "pclk";
+		status = "disabled";
+	};
+
+	/* MIPI CSI-2 host 0 hardware instance */
+	mipi0_csi2_hw: mipi0-csi2-hw@21c00000 {
+		compatible = "rockchip,rv1126b-mipi-csi2-hw";
+		reg = <0x21c00000 0x10000>;
+		reg-names = "csihost_regs";
+		interrupts = <GIC_SPI 145 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 146 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "csi-intr1", "csi-intr2";
+		clocks = <&cru PCLK_CSI2HOST0>, <&cru DCLK_CSI2HOST0>;
+		clock-names = "pclk_csi2host", "dclk_csi2host";
+		resets = <&cru SRST_P_CSI2HOST0>;
+		reset-names = "srst_csihost_p";
+		status = "okay";
+	};
+
+	mipi1_csi2_hw: mipi1-csi2-hw@21c10000 {
+		compatible = "rockchip,rv1126b-mipi-csi2-hw";
+		reg = <0x21c10000 0x10000>;
+		reg-names = "csihost_regs";
+		interrupts = <GIC_SPI 147 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 148 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "csi-intr1", "csi-intr2";
+		clocks = <&cru PCLK_CSI2HOST1>, <&cru DCLK_CSI2HOST1>;
+		clock-names = "pclk_csi2host", "dclk_csi2host";
+		resets = <&cru SRST_P_CSI2HOST1>;
+		reset-names = "srst_csihost_p";
+		status = "okay";
+	};
+
+	mipi2_csi2_hw: mipi2-csi2-hw@21c20000 {
+		compatible = "rockchip,rv1126b-mipi-csi2-hw";
+		reg = <0x21c20000 0x10000>;
+		reg-names = "csihost_regs";
+		interrupts = <GIC_SPI 149 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 150 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "csi-intr1", "csi-intr2";
+		clocks = <&cru PCLK_CSI2HOST2>, <&cru DCLK_CSI2HOST2>;
+		clock-names = "pclk_csi2host", "dclk_csi2host";
+		resets = <&cru SRST_P_CSI2HOST2>;
+		reset-names = "srst_csihost_p";
+		status = "okay";
+	};
+
+	mipi3_csi2_hw: mipi3-csi2-hw@21c30000 {
+		compatible = "rockchip,rv1126b-mipi-csi2-hw";
+		reg = <0x21c30000 0x10000>;
+		reg-names = "csihost_regs";
+		interrupts = <GIC_SPI 151 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 152 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "csi-intr1", "csi-intr2";
+		clocks = <&cru PCLK_CSI2HOST3>, <&cru DCLK_CSI2HOST3>;
+		clock-names = "pclk_csi2host", "dclk_csi2host";
+		resets = <&cru SRST_P_CSI2HOST3>;
+		reset-names = "srst_csihost_p";
+		status = "okay";
+	};
+
+	/* CSI2 D-PHY hardware instances (dphy0 full mode spans both) */
+	csi2_dphy0_hw: csi2-dphy0-hw@21c40000 {
+		compatible = "rockchip,rv1126b-csi2-dphy-hw";
+		reg = <0x21c40000 0x10000>;
+		clocks = <&cru PCLK_CSIPHY0>;
+		clock-names = "pclk";
+		resets = <&cru SRST_P_CSIPHY0>;
+		reset-names = "srst_p_csiphy0";
+		rockchip,grf = <&grf>;
+		status = "okay";
+	};
+
+	csi2_dphy1_hw: csi2-dphy1-hw@21c50000 {
+		compatible = "rockchip,rv1126b-csi2-dphy-hw";
+		reg = <0x21c50000 0x10000>;
+		clocks = <&cru PCLK_CSIPHY1>;
+		clock-names = "pclk";
+		resets = <&cru SRST_P_CSIPHY1>;
+		reset-names = "srst_p_csiphy1";
+		rockchip,grf = <&grf>;
+		status = "okay";
+	};
+
+	/* Virtual D-PHY (dphy0 full mode, 4-lane) */
+	csi2_dphy0: csi2-dphy0 {
+		compatible = "rockchip,rv1126b-csi2-dphy";
+		rockchip,hw = <&csi2_dphy0_hw>, <&csi2_dphy1_hw>;
+		status = "disabled";
+	};
+
+	/* Virtual MIPI CSI-2 (the driver models all four hw instances) */
+	mipi0_csi2: mipi0-csi2 {
+		compatible = "rockchip,rv1126b-mipi-csi2";
+		rockchip,hw = <&mipi0_csi2_hw>, <&mipi1_csi2_hw>,
+			      <&mipi2_csi2_hw>, <&mipi3_csi2_hw>;
+		status = "disabled";
 	};
 
 	/*
@@ -659,6 +797,36 @@
 		snps,dis-tx-ipgap-linecheck-quirk;
 		snps,parkmode-disable-hs-quirk;
 		snps,parkmode-disable-ss-quirk;
+		status = "disabled";
+	};
+
+	/* VICAP (rkcif) */
+	rkcif: rkcif@21d10000 {
+		compatible = "rockchip,rv1126b-cif";
+		reg = <0x21d10000 0x1000>;
+		reg-names = "cif_regs";
+		interrupts = <GIC_SPI 153 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "cif-intr";
+		clocks = <&cru ACLK_VICAP>, <&cru HCLK_VICAP>,
+			 <&cru DCLK_VICAP>, <&cru ISP0CLK_VICAP>;
+		clock-names = "aclk_cif", "hclk_cif",
+			      "dclk_cif", "isp0clk_cif";
+		resets = <&cru SRST_A_VICAP>, <&cru SRST_H_VICAP>,
+			 <&cru SRST_D_VICAP>, <&cru SRST_ISP0_VICAP>;
+		reset-names = "rst_cif_a", "rst_cif_h",
+			      "rst_cif_d", "rst_cif_isp0";
+		rockchip,grf = <&ioc_grf>;
+		/*
+		 * No IOMMU: mainline's rockchip-iommu does not match the VICAP's
+		 * "rockchip,iommu-v2", so its buffers come from CMA.
+		 */
+		status = "disabled";
+	};
+
+	/* Virtual rkcif (MIPI/LVDS) */
+	rkcif_mipi_lvds: rkcif-mipi-lvds {
+		compatible = "rockchip,rkcif-mipi-lvds";
+		rockchip,hw = <&rkcif>;
 		status = "disabled";
 	};
 };
