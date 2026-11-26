@@ -209,7 +209,7 @@ static void rkvenc_finish_job(struct rkvenc_dev *dev, struct rkvenc_ctx *ctx,
 		if (dst) {
 			vb2_set_plane_payload(&dst->vb2_buf, 0, payload);
 			if (src)
-				v4l2_m2m_buf_copy_metadata(src, dst);
+				v4l2_m2m_buf_copy_metadata(src, dst, false);
 			dst->flags |= ctx->cur_intra ? V4L2_BUF_FLAG_KEYFRAME
 						     : V4L2_BUF_FLAG_PFRAME;
 		}
