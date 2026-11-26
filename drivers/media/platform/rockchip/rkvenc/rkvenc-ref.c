@@ -85,7 +85,11 @@ int rkvenc_ref_alloc(struct rkvenc_ctx *ctx)
 		ctx->slot_cpu[i][RKVENC_BUF_DSP] = cpu;
 		ctx->slot[i].dsp = lower_32_bits(dma);
 
-		if (ctx->codec == RKVENC_CODEC_HEVC && sz->cmv) {
+		/*
+		 * vepu541 only sizes this for HEVC (collocated MVs); VEPU511A
+		 * also uses it for H.264, as its per-frame smear buffer.
+		 */
+		if (sz->cmv) {
 			cpu = dma_alloc_attrs(dev, sz->cmv, &dma, GFP_KERNEL,
 					      DMA_ATTR_NO_KERNEL_MAPPING);
 			if (!cpu)

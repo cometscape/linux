@@ -91,6 +91,7 @@ struct rkvenc_hw_ops {
 };
 
 extern const struct rkvenc_hw_ops rkvenc_vepu541_hw_ops;
+extern const struct rkvenc_hw_ops rkvenc_vepu511a_hw_ops;
 
 struct rkvenc_dvfs {
 	struct devfreq *devfreq;

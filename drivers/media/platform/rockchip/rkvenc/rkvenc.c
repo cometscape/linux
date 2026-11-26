@@ -59,6 +59,10 @@ static const struct rkvenc_variant rkvenc_variant_rk3568 = {
 	.ops = &rkvenc_vepu541_hw_ops,
 };
 
+static const struct rkvenc_variant rkvenc_variant_rv1126b = {
+	.ops = &rkvenc_vepu511a_hw_ops,
+};
+
 /* rkvenc_hw_run(): build and program one frame, arm the watchdog. */
 int rkvenc_hw_run(struct rkvenc_dev *dev, const struct rkvenc_frame *f)
 {
@@ -453,6 +457,7 @@ static void rkvenc_remove(struct platform_device *pdev)
 static const struct of_device_id rkvenc_dt_match[] = {
 	{ .compatible = "rockchip,rv1126-rkvenc", .data = &rkvenc_variant_rv1126 },
 	{ .compatible = "rockchip,rk3568-rkvenc", .data = &rkvenc_variant_rk3568 },
+	{ .compatible = "rockchip,rv1126b-rkvenc", .data = &rkvenc_variant_rv1126b },
 	{ /* sentinel */ },
 };
 MODULE_DEVICE_TABLE(of, rkvenc_dt_match);
