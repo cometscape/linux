@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/phy/rockchip,rv1126-usb2phy.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Rockchip RV1126 USB 2.0 PHY (Naneng)
+
+maintainers:
+  - Dustin Lundquist <dustin@null-ptr.net>
+
+description:
+  The RV1126 has two Naneng USB 2.0 PHY blocks, one with an OTG port for
+  the DWC3 controller and one with a host port for EHCI/OHCI. Each is
+  controlled through its own register block and the GRF.
+
+properties:
+  compatible:
+    const: rockchip,rv1126-usb2phy
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 2
+
+  clock-names:
+    items:
+      - const: phyclk
+      - const: pclk
+
+  "#clock-cells":
+    const: 0
+
+  clock-output-names:
+    maxItems: 1
+
+  resets:
+    maxItems: 2
+
+  reset-names:
+    items:
+      - const: u2phy
+      - const: u2phy-apb
+
+  rockchip,grf:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the syscon managing the GRF registers.
+
+  otg-port:
+    type: object
+    additionalProperties: false
+
+    properties:
+      "#phy-cells":
+        const: 0
+
+      interrupts:
+        maxItems: 4
+
+      interrupt-names:
+        items:
+          - const: otg-bvalid
+          - const: otg-id
+          - const: linestate
+          - const: disconnect
+
+      phy-supply: true
+
+    required:
+      - "#phy-cells"
+
+  host-port:
+    type: object
+    additionalProperties: false
+
+    properties:
+      "#phy-cells":
+        const: 0
+
+      interrupts:
+        maxItems: 2
+
+      interrupt-names:
+        items:
+          - const: linestate
+          - const: disconnect
+
+      phy-supply: true
+
+    required:
+      - "#phy-cells"
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - "#clock-cells"
+  - resets
+  - reset-names
+  - rockchip,grf
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/rockchip,rv1126-cru.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    usb2phy@ff4c0000 {
+        compatible = "rockchip,rv1126-usb2phy";
+        reg = <0xff4c0000 0x8000>;
+        rockchip,grf = <&grf>;
+        clocks = <&pmucru CLK_USBPHY_OTG_REF>, <&cru PCLK_USBPHY_OTG>;
+        clock-names = "phyclk", "pclk";
+        resets = <&cru SRST_USBPHYPOR_OTG>, <&cru SRST_USBPHY_OTG_P>;
+        reset-names = "u2phy", "u2phy-apb";
+        #clock-cells = <0>;
+
+        otg-port {
+            interrupts = <GIC_SPI 115 IRQ_TYPE_LEVEL_HIGH>,
+                         <GIC_SPI 116 IRQ_TYPE_LEVEL_HIGH>,
+                         <GIC_SPI 117 IRQ_TYPE_LEVEL_HIGH>,
+                         <GIC_SPI 120 IRQ_TYPE_LEVEL_HIGH>;
+            interrupt-names = "otg-bvalid", "otg-id",
+                              "linestate", "disconnect";
+            #phy-cells = <0>;
+        };
+    };
