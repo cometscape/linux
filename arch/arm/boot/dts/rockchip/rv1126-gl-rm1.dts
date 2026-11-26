@@ -299,6 +299,10 @@
 	status = "okay";
 };
 
+&venc {
+	status = "okay";
+};
+
 &wdt {
 	status = "okay";
 };
