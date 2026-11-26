@@ -878,6 +878,25 @@
 		status = "disabled";
 	};
 
+	/*
+	 * VEPU511A H.264/HEVC encoder, in the VDO power domain. No iommus yet:
+	 * the driver uses contiguous (CMA) buffers.
+	 */
+	rkvenc: video-codec@21f40000 {
+		compatible = "rockchip,rv1126b-rkvenc";
+		reg = <0x21f40000 0x6000>;
+		interrupts = <GIC_SPI 129 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru ACLK_VEPU>, <&cru HCLK_VEPU>, <&cru CLK_CORE_VEPU>;
+		clock-names = "axi", "ahb", "core";
+		resets = <&cru SRST_A_VEPU>, <&cru SRST_H_VEPU>,
+			 <&cru SRST_CORE_VEPU>;
+		reset-names = "axi", "ahb", "core";
+		assigned-clocks = <&cru ACLK_VEPU>, <&cru CLK_CORE_VEPU>;
+		assigned-clock-rates = <396000000>, <480000000>;
+		power-domains = <&power RV1126B_PD_VDO>;
+		status = "disabled";
+	};
+
 	/* VICAP (rkcif) */
 	rkcif: rkcif@21d10000 {
 		compatible = "rockchip,rv1126b-cif";

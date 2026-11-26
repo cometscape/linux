@@ -370,6 +370,10 @@
 	status = "okay";
 };
 
+&rkvenc {
+	status = "okay";
+};
+
 &tsadc {
 	status = "okay";
 };
