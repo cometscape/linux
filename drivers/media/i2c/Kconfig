@@ -1209,6 +1209,20 @@ config VIDEO_ISL7998X
 	  Support for Intersil ISL7998x analog to MIPI-CSI2 or
 	  BT.656 decoder.
 
+config VIDEO_LT6911C
+	tristate "Lontium LT6911C decoder"
+	depends on VIDEO_DEV && I2C
+	select HDMI
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_FWNODE
+	help
+	  Support for the Lontium LT6911C HDMI to MIPI CSI-2 bridge, as used
+	  as the HDMI-RX capture front end on the GL.iNet Comet KVM (RV1126B).
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called lt6911c.
+
 config VIDEO_LT6911UXE
 	tristate "Lontium LT6911UXE decoder"
 	depends on ACPI && VIDEO_DEV && I2C
