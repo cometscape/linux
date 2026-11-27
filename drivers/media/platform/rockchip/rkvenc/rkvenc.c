@@ -76,13 +76,19 @@ int rkvenc_hw_run(struct rkvenc_dev *dev, const struct rkvenc_frame *f)
 	 */
 	dev->irq_sta = 0;
 
+	/*
+	 * Arm the watchdog before the start: a short frame can complete, and
+	 * the IRQ thread cancel the watchdog, before a later arm would run.
+	 * mod_delayed_work() also replaces any deadline left over from an
+	 * earlier job instead of keeping it.
+	 */
+	mod_delayed_work(system_wq, &dev->watchdog,
+			 msecs_to_jiffies(RKVENC_WATCHDOG_MS));
+
 	ret = dev->variant->ops->run(dev, f);
 	if (ret)
-		return ret;
-
-	schedule_delayed_work(&dev->watchdog,
-			      msecs_to_jiffies(RKVENC_WATCHDOG_MS));
-	return 0;
+		cancel_delayed_work(&dev->watchdog);
+	return ret;
 }
 
 /* *int_sta is the RKVENC_EV_* mask latched by the hard IRQ. */
