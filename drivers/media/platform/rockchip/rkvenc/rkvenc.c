@@ -99,6 +99,27 @@ void rkvenc_hw_status_read(struct rkvenc_dev *dev, u32 *int_sta, u32 *bytes,
 	dev->variant->ops->result(dev, bytes, qp_sum);
 }
 
+/*
+ * Recovery runs from the threaded handler of an IRQF_ONESHOT interrupt, with
+ * the line masked until it returns, so the hard IRQ cannot report the safe
+ * clear there: poll the status through the variant's ack as well. From the
+ * watchdog the hard IRQ may consume the status first; it then completes
+ * sclr_done, which is checked too.
+ */
+static bool rkvenc_wait_safe_clear(struct rkvenc_dev *dev)
+{
+	unsigned long timeout = jiffies + msecs_to_jiffies(RKVENC_SAFE_CLEAR_MS);
+
+	do {
+		if (try_wait_for_completion(&dev->sclr_done) ||
+		    (dev->variant->ops->irq_ack(dev) & RKVENC_EV_SCLR))
+			return true;
+		usleep_range(100, 200);
+	} while (time_before(jiffies, timeout));
+
+	return try_wait_for_completion(&dev->sclr_done);
+}
+
 void rkvenc_hw_recover(struct rkvenc_dev *dev)
 {
 	const struct rkvenc_hw_ops *ops = dev->variant->ops;
@@ -108,11 +129,11 @@ void rkvenc_hw_recover(struct rkvenc_dev *dev)
 
 	dev_err(dev->dev, "job did not stop on force clear, resetting\n");
 
-	/* Safe clear; wait for sclr_done through the hard-IRQ completion. */
+	/* Safe clear, then wait for it to finish before the CRU reset. */
 	reinit_completion(&dev->sclr_done);
 	ops->safe_clear_start(dev);
-	wait_for_completion_timeout(&dev->sclr_done,
-				    msecs_to_jiffies(RKVENC_SAFE_CLEAR_MS));
+	if (!rkvenc_wait_safe_clear(dev))
+		dev_warn(dev->dev, "safe clear did not complete\n");
 
 	/* Full CRU reset (design/02 13 step 3a). */
 	if (dev->num_resets) {
