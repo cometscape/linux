@@ -111,6 +111,7 @@ struct rkvenc_dvfs {
 	struct list_head ctx_list;
 
 	spinlock_t lock; /* protects the fields below */
+	bool dead;	/* set by rkvenc_dvfs_exit(): queue no more work */
 	bool busy;
 	ktime_t job_start;
 	ktime_t busy_since;
@@ -158,6 +159,7 @@ struct rkvenc_dev {
 	struct rkvenc_dvfs dvfs;
 
 	struct mutex vdev_lock;		/* serialises the video node ioctls */
+	int irq;
 	spinlock_t irq_lock;
 	struct completion sclr_done;
 	u32 irq_sta;

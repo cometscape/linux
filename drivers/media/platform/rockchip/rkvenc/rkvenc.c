@@ -360,6 +360,21 @@ static void rkvenc_init_clocks_resets(struct rkvenc_dev *rkvenc)
 	rkvenc->num_resets = RKVENC_NUM_RESETS;
 }
 
+/*
+ * The device outlives remove() while a file handle is still open: an open
+ * context keeps the m2m device in use until its release(). Free both when
+ * the last reference to the V4L2 device goes.
+ */
+static void rkvenc_dev_release(struct v4l2_device *v4l2_dev)
+{
+	struct rkvenc_dev *rkvenc =
+		container_of(v4l2_dev, struct rkvenc_dev, v4l2_dev);
+
+	if (!IS_ERR_OR_NULL(rkvenc->m2m_dev))
+		v4l2_m2m_release(rkvenc->m2m_dev);
+	kfree(rkvenc);
+}
+
 static int rkvenc_probe(struct platform_device *pdev)
 {
 	const struct rkvenc_variant *variant;
@@ -371,7 +386,7 @@ static int rkvenc_probe(struct platform_device *pdev)
 	if (!variant)
 		return -EINVAL;
 
-	rkvenc = devm_kzalloc(dev, sizeof(*rkvenc), GFP_KERNEL);
+	rkvenc = kzalloc(sizeof(*rkvenc), GFP_KERNEL);
 	if (!rkvenc)
 		return -ENOMEM;
 
@@ -386,40 +401,45 @@ static int rkvenc_probe(struct platform_device *pdev)
 
 	/* One register window 0x000..0xeff (design/03, spec/01 2.1). */
 	rkvenc->regs = devm_platform_ioremap_resource(pdev, 0);
-	if (IS_ERR(rkvenc->regs))
-		return PTR_ERR(rkvenc->regs);
+	if (IS_ERR(rkvenc->regs)) {
+		ret = PTR_ERR(rkvenc->regs);
+		goto err_free;
+	}
 
 	rkvenc_init_clocks_resets(rkvenc);
 
 	ret = devm_clk_bulk_get(dev, rkvenc->num_clocks, rkvenc->clocks);
 	if (ret)
-		return ret;
+		goto err_free;
 
 	ret = devm_reset_control_bulk_get_exclusive(dev, rkvenc->num_resets,
 						     rkvenc->resets);
 	if (ret)
-		return ret;
+		goto err_free;
 
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 	if (ret) {
 		dev_err(dev, "Could not set DMA mask\n");
-		return ret;
+		goto err_free;
 	}
 
 	ret = vb2_dma_contig_set_max_seg_size(dev, DMA_BIT_MASK(32));
 	if (ret)
-		return ret;
+		goto err_free;
 
 	irq = platform_get_irq(pdev, 0);
-	if (irq < 0)
-		return irq;
+	if (irq < 0) {
+		ret = irq;
+		goto err_free;
+	}
+	rkvenc->irq = irq;
 
 	ret = devm_request_threaded_irq(dev, irq, rkvenc_irq,
 					rkvenc_irq_thread, IRQF_ONESHOT,
 					dev_name(dev), rkvenc);
 	if (ret) {
 		dev_err(dev, "Could not request encoder IRQ\n");
-		return ret;
+		goto err_free;
 	}
 
 	pm_runtime_enable(dev);
@@ -430,17 +450,18 @@ static int rkvenc_probe(struct platform_device *pdev)
 	 */
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret)
-		goto err_pm_disable;
+		goto err_pm_free;
 
 	ret = variant->ops->init(rkvenc);
 	pm_runtime_put(dev);
 	if (ret)
-		goto err_pm_disable;
+		goto err_pm_free;
 
+	rkvenc->v4l2_dev.release = rkvenc_dev_release;
 	ret = v4l2_device_register(dev, &rkvenc->v4l2_dev);
 	if (ret) {
 		dev_err(dev, "Failed to register V4L2 device\n");
-		goto err_pm_disable;
+		goto err_pm_free;
 	}
 
 	rkvenc->m2m_dev = v4l2_m2m_init(&rkvenc_m2m_ops);
@@ -452,7 +473,7 @@ static int rkvenc_probe(struct platform_device *pdev)
 
 	ret = rkvenc_dvfs_init(rkvenc);
 	if (ret)
-		goto err_release_m2m;
+		goto err_unreg_v4l2;
 
 	ret = rkvenc_v4l2_init(rkvenc);
 	if (ret)
@@ -462,12 +483,19 @@ static int rkvenc_probe(struct platform_device *pdev)
 
 err_dvfs:
 	rkvenc_dvfs_exit(rkvenc);
-err_release_m2m:
-	v4l2_m2m_release(rkvenc->m2m_dev);
 err_unreg_v4l2:
+	/* The IRQ cookie is freed by the put below, so free the IRQ first. */
+	devm_free_irq(dev, irq, rkvenc);
 	v4l2_device_unregister(&rkvenc->v4l2_dev);
-err_pm_disable:
 	pm_runtime_disable(dev);
+	v4l2_device_put(&rkvenc->v4l2_dev);	/* also releases m2m_dev */
+	return ret;
+
+err_pm_free:
+	pm_runtime_disable(dev);
+	devm_free_irq(dev, irq, rkvenc);
+err_free:
+	kfree(rkvenc);
 	return ret;
 }
 
@@ -475,12 +503,25 @@ static void rkvenc_remove(struct platform_device *pdev)
 {
 	struct rkvenc_dev *rkvenc = platform_get_drvdata(pdev);
 
+	/*
+	 * Unregister the nodes first so no new job can be prepared, then let
+	 * the running job finish and stop the scheduler: job_ready() re-arms
+	 * the DVFS throttle work and hw_run() the watchdog, so both must be
+	 * idle before they are cancelled and their device freed.
+	 */
+	rkvenc_v4l2_cleanup(rkvenc);
+	v4l2_m2m_suspend(rkvenc->m2m_dev);
 	cancel_delayed_work_sync(&rkvenc->watchdog);
 	rkvenc_dvfs_exit(rkvenc);
-	rkvenc_v4l2_cleanup(rkvenc);
-	v4l2_m2m_release(rkvenc->m2m_dev);
+	/*
+	 * An open file handle keeps rkvenc and the m2m device until its
+	 * release(); only the hardware-facing parts go now. Its IRQ cookie
+	 * may be freed by the put below, so free the IRQ here, not by devres.
+	 */
+	devm_free_irq(&pdev->dev, rkvenc->irq, rkvenc);
 	v4l2_device_unregister(&rkvenc->v4l2_dev);
 	pm_runtime_disable(&pdev->dev);
+	v4l2_device_put(&rkvenc->v4l2_dev);
 }
 
 static const struct of_device_id rkvenc_dt_match[] = {

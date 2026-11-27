@@ -111,7 +111,7 @@ bool rkvenc_dvfs_start_allowed(struct rkvenc_dev *rkvenc)
 	delay_us = ktime_to_us(ktime_sub(dvfs->next_start, ktime_get()));
 	allowed = dvfs->duty_pct >= 100 || delay_us <= 0;
 	delay = usecs_to_jiffies(clamp_t(s64, delay_us, 0, UINT_MAX));
-	if (!allowed)
+	if (!allowed && !dvfs->dead)
 		queue_delayed_work(system_wq, &dvfs->throttle_work, delay);
 	spin_unlock_irqrestore(&dvfs->lock, flags);
 
@@ -280,6 +280,10 @@ void rkvenc_dvfs_exit(struct rkvenc_dev *rkvenc)
 		devfreq_remove_device(dvfs->devfreq);
 	dvfs->devfreq = NULL;
 
+	/* An ioctl still in flight must not queue the work again. */
+	spin_lock_irq(&dvfs->lock);
+	dvfs->dead = true;
+	spin_unlock_irq(&dvfs->lock);
 	cancel_delayed_work_sync(&dvfs->throttle_work);
 }
 
