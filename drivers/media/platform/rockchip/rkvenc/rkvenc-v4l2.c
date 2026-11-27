@@ -917,8 +917,15 @@ static int rkvenc_s_fmt_vid_out(struct file *file, void *priv,
 {
 	struct rkvenc_ctx *ctx = fh_to_rkvenc_ctx(file->private_data);
 	struct vb2_queue *vq = v4l2_m2m_get_vq(ctx->m2m_ctx, f->type);
+	struct vb2_queue *cap_vq = v4l2_m2m_get_dst_vq(ctx->m2m_ctx);
 
-	if (vb2_is_busy(vq))
+	/*
+	 * The reference slots, block geometry and parameter sets are sized
+	 * from the source format when CAPTURE starts streaming. Refuse a new
+	 * source size while CAPTURE still holds them, or the encoder would
+	 * write the new picture size into the old allocations.
+	 */
+	if (vb2_is_busy(vq) || vb2_is_busy(cap_vq))
 		return -EBUSY;
 
 	rkvenc_try_fmt_vid_out(ctx, f);
