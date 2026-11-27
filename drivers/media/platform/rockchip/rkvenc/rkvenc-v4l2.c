@@ -310,6 +310,33 @@ static int rkvenc_queue_setup(struct vb2_queue *vq, unsigned int *num_buffers,
 	return 0;
 }
 
+/* Each source plane must hold a full frame past its data_offset. */
+static int rkvenc_check_src_planes(struct rkvenc_ctx *ctx,
+				   struct vb2_buffer *vb)
+{
+	unsigned long luma = (unsigned long)ctx->bytesperline * ctx->height;
+	unsigned long need[2];
+	unsigned int i;
+
+	if (ctx->src_packed_bpp) {
+		need[0] = luma;
+		need[1] = 0;
+	} else if (ctx->src_num_planes == 1) {
+		need[0] = luma + luma / 2;
+		need[1] = 0;
+	} else {
+		need[0] = luma;
+		need[1] = luma / 2;
+	}
+
+	for (i = 0; i < vb->num_planes && i < ARRAY_SIZE(need); i++) {
+		if (vb->planes[i].data_offset > vb2_plane_size(vb, i) ||
+		    vb2_plane_size(vb, i) - vb->planes[i].data_offset < need[i])
+			return -EINVAL;
+	}
+	return 0;
+}
+
 static int rkvenc_buf_prepare(struct vb2_buffer *vb)
 {
 	struct vb2_queue *vq = vb->vb2_queue;
@@ -318,6 +345,11 @@ static int rkvenc_buf_prepare(struct vb2_buffer *vb)
 	if (V4L2_TYPE_IS_OUTPUT(vq->type)) {
 		if (vb2_plane_size(vb, 0) < rkvenc_output_plane_size(ctx, 0))
 			return -EINVAL;
+		/*
+		 * Here, not in buf_out_validate: vb2 copies the plane fields
+		 * of this QBUF, data_offset among them, only after that.
+		 */
+		return rkvenc_check_src_planes(ctx, vb);
 	} else {
 		if (vb2_plane_size(vb, 0) < rkvenc_capture_size(ctx))
 			return -EINVAL;
@@ -370,9 +402,7 @@ static void rkvenc_buf_queue(struct vb2_buffer *vb)
 
 static int rkvenc_buf_out_validate(struct vb2_buffer *vb)
 {
-	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
-
-	vbuf->field = V4L2_FIELD_NONE;
+	to_vb2_v4l2_buffer(vb)->field = V4L2_FIELD_NONE;
 	return 0;
 }
 
@@ -530,7 +560,8 @@ static void rkvenc_device_run(void *priv)
 	f.src.stride[0] = ctx->bytesperline;
 	f.src.stride[1] = ctx->bytesperline;
 	f.src.plane[0] = lower_32_bits(
-		vb2_dma_contig_plane_dma_addr(&src->vb2_buf, 0));
+		vb2_dma_contig_plane_dma_addr(&src->vb2_buf, 0) +
+		src->vb2_buf.planes[0].data_offset);
 	if (ctx->src_packed_bpp)
 		f.src.plane[1] = f.src.plane[0];	/* single packed plane */
 	else if (ctx->src_num_planes == 1)
