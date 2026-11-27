@@ -110,3 +110,7 @@
 	snps,usb2-gadget-lpm-disable;
 	status = "okay";
 };
+
+&wdt {
+	status = "okay";
+};
