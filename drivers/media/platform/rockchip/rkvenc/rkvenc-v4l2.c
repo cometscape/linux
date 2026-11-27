@@ -343,7 +343,7 @@ static void rkvenc_buf_queue(struct vb2_buffer *vb)
 		/* SEPARATE header: emit the cached parameter sets as the
 		 * first CAPTURE buffer, without consuming a source frame. */
 		if (ctx->header_pending &&
-		    ctx->c.header_mode ==
+		    rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_HEADER_MODE) ==
 			V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE) {
 			u8 *vaddr = vb2_plane_vaddr(vb, 0);
 
@@ -436,6 +436,18 @@ static void rkvenc_stop_streaming(struct vb2_queue *q)
 			v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_ERROR);
 
 		rkvenc_ref_free(ctx);
+
+		/*
+		 * The next session may change the format or controls: drop
+		 * the cached parameter sets so they are regenerated, and with
+		 * SEPARATE mode emit them again as its first CAPTURE buffer.
+		 * (Pre-queued CAPTURE buffers reach buf_queue before
+		 * start_streaming refreshes the header.)
+		 */
+		ctx->hdr_len = 0;
+		ctx->header_pending =
+			rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_HEADER_MODE) ==
+			V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE;
 	}
 }
 
