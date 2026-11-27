@@ -126,6 +126,15 @@
 		status = "disabled";
 	};
 
+	wdt: watchdog@20b60000 {
+		compatible = "rockchip,rv1126b-wdt", "snps,dw-wdt";
+		reg = <0x20b60000 0x100>;
+		interrupts = <GIC_SPI 74 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru TCLK_WDT_NS>, <&cru PCLK_WDT_NS>;
+		clock-names = "tclk", "pclk";
+		resets = <&cru SRST_T_WDT_NS>;
+	};
+
 	gic: interrupt-controller@21201000 {
 		compatible = "arm,gic-400";
 		#interrupt-cells = <3>;
