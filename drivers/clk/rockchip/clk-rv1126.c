@@ -1208,6 +1208,7 @@ static const char *const rv1126_cru_critical_clocks[] __initconst = {
 	"pclk_pdbus",
 	"aclk_pdphp",
 	"hclk_pdphp",
+	"hclk_pdusb",
 	"clk_ddrphy",
 	"pclk_pdddr",
 	"pclk_pdtop",
