@@ -207,6 +207,7 @@
 #define SAI_VER_2311			0x23112118
 #define SAI_VER_2401			0x24013506
 #define SAI_VER_2403			0x24031103
+#define SAI_VER_2411			0x24111126
 
 /* FS_TIMEOUT: Frame Sync Timeout Register */
 #define SAI_FS_TIMEOUT_VAL_MASK		GENMASK(31, 1)
@@ -247,5 +248,7 @@
 #define SAI_FSXN			(0x0074)
 #define SAI_FS_TIMEOUT			(0x0078)
 #define SAI_LOOPBACK_LR			(0x007c)
+#define SAI_TXDR2			(0x0100)	/* VERSION >= SAI_VER_2411 */
+#define SAI_RXDR2			(0x0104)	/* VERSION >= SAI_VER_2411 */
 
 #endif /* _ROCKCHIP_SAI_H */

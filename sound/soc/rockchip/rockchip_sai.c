@@ -1132,7 +1132,8 @@ static int rockchip_sai_init_dai(struct rk_sai_dev *sai, struct resource *res,
 					SNDRV_PCM_FMTBIT_S32_LE |
 					SNDRV_PCM_FMTBIT_IEC958_SUBFRAME_LE;
 
-		sai->playback_dma_data.addr = res->start + SAI_TXDR;
+		sai->playback_dma_data.addr = res->start +
+			(sai->version >= SAI_VER_2411 ? SAI_TXDR2 : SAI_TXDR);
 		sai->playback_dma_data.addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
 		sai->playback_dma_data.maxburst = MAXBURST_PER_FIFO;
 	}
@@ -1148,7 +1149,8 @@ static int rockchip_sai_init_dai(struct rk_sai_dev *sai, struct resource *res,
 				       SNDRV_PCM_FMTBIT_S32_LE |
 				       SNDRV_PCM_FMTBIT_IEC958_SUBFRAME_LE;
 
-		sai->capture_dma_data.addr = res->start + SAI_RXDR;
+		sai->capture_dma_data.addr = res->start +
+			(sai->version >= SAI_VER_2411 ? SAI_RXDR2 : SAI_RXDR);
 		sai->capture_dma_data.addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
 		sai->capture_dma_data.maxburst = MAXBURST_PER_FIFO;
 	}
