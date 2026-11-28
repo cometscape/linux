@@ -57,14 +57,21 @@ enum adc_sort_mode {
  * @id: conversion table
  * @length: size of conversion table
  * @data_mask: mask to apply on data inputs
+ * @k: slope of a linear code/temperature relation, in codes per 1000 Celsius;
+ *     if non-zero, @k and @b are used instead of the @id table
+ * @b: code at 0 Celsius of a linear code/temperature relation
  * @mode: sort mode of this adc variant (incrementing or decrementing)
  */
 struct chip_tsadc_table {
 	const struct tsadc_table *id;
 	unsigned int length;
 	u32 data_mask;
+	int k;
+	int b;
 	enum adc_sort_mode mode;
 };
+
+struct rockchip_thermal_data;
 
 /**
  * struct rockchip_tsadc_chip - hold the private data of tsadc chip
@@ -75,6 +82,7 @@ struct chip_tsadc_table {
  * @tshut_mode: the hardware-controlled shutdown mode (0:CRU 1:GPIO)
  * @tshut_polarity: the hardware-controlled active polarity (0:LOW 1:HIGH)
  * @grf_required: true, if a GRF is required for proper functionality
+ * @phy_init: SoC special initialize tsadc phy method, called before @initialize
  * @initialize: SoC special initialize tsadc controller method
  * @irq_ack: clear the interrupt
  * @control: enable/disable method for the tsadc controller
@@ -102,6 +110,7 @@ struct rockchip_tsadc_chip {
 	bool grf_required;
 
 	/* Chip-wide methods */
+	void (*phy_init)(struct rockchip_thermal_data *thermal);
 	void (*initialize)(struct regmap *grf,
 			   void __iomem *reg, enum tshut_polarity p);
 	void (*irq_ack)(void __iomem *reg);
@@ -114,7 +123,8 @@ struct rockchip_tsadc_chip {
 			      int chn, void __iomem *reg, int temp);
 	int (*set_tshut_temp)(const struct chip_tsadc_table *table,
 			      int chn, void __iomem *reg, int temp);
-	void (*set_tshut_mode)(int chn, void __iomem *reg, enum tshut_mode m);
+	void (*set_tshut_mode)(struct regmap *grf, int chn, void __iomem *reg,
+			       enum tshut_mode m);
 	int (*get_trim_code)(const struct chip_tsadc_table *table,
 			     int code, int trim_base, int trim_base_frac);
 
@@ -146,6 +156,7 @@ struct rockchip_thermal_sensor {
  * @sensors: array of thermal sensors
  * @clk: the controller clock is divided by the exteral 24MHz
  * @pclk: the advanced peripherals bus clock
+ * @phy_clk: the optional sensor phy clock
  * @grf: the general register file will be used to do static set by software
  * @regs: the base address of tsadc controller
  * @trim_base: major component of sensor trim value, in Celsius
@@ -155,6 +166,7 @@ struct rockchip_thermal_sensor {
  * @trim_temp: the fallback trim temperature for the whole sensor
  * @tshut_mode: the hardware-controlled shutdown mode (0:CRU 1:GPIO)
  * @tshut_polarity: the hardware-controlled active polarity (0:LOW 1:HIGH)
+ * @phy_bias: sensor phy bias, saved by @phy_init and restored on resume
  */
 struct rockchip_thermal_data {
 	const struct rockchip_tsadc_chip *chip;
@@ -165,6 +177,7 @@ struct rockchip_thermal_data {
 
 	struct clk *clk;
 	struct clk *pclk;
+	struct clk *phy_clk;
 
 	struct regmap *grf;
 	void __iomem *regs;
@@ -177,6 +190,8 @@ struct rockchip_thermal_data {
 	int trim_temp;
 	enum tshut_mode tshut_mode;
 	enum tshut_polarity tshut_polarity;
+
+	u32 phy_bias;
 };
 
 /*
@@ -233,6 +248,10 @@ struct rockchip_thermal_data {
 #define TSADCV2_DATA_MASK			0xfff
 #define TSADCV3_DATA_MASK			0x3ff
 #define TSADCV4_DATA_MASK			0x1ff
+#define TSADCV6_DATA_MASK			0x1ffff
+
+#define TSADC_DATA_SIGN_BIT			BIT(16)
+#define TSADC_DATA_NEGATIVE			0xfffe0000
 
 #define TSADCV2_HIGHT_INT_DEBOUNCE_COUNT	4
 #define TSADCV2_HIGHT_TSHUT_DEBOUNCE_COUNT	4
@@ -245,6 +264,8 @@ struct rockchip_thermal_data {
 #define TSADCV5_AUTO_PERIOD_HT_TIME		1622 /* 2.5ms */
 #define TSADCV6_AUTO_PERIOD_TIME		5000 /* 2.5ms */
 #define TSADCV6_AUTO_PERIOD_HT_TIME		5000 /* 2.5ms */
+#define TSADCV14_AUTO_PERIOD_TIME		60000
+#define TSADCV14_AUTO_PERIOD_HT_TIME		60000
 
 #define TSADCV2_USER_INTER_PD_SOC		0x340 /* 13 clocks */
 #define TSADCV5_USER_INTER_PD_SOC		0xfc0 /* 97us, at least 90us */
@@ -261,11 +282,23 @@ struct rockchip_thermal_data {
 #define RK3568_GRF_TSADC_ANA_REG2		(0x10001 << 2)
 #define RK3568_GRF_TSADC_TSEN			(0x10001 << 8)
 
-#define RK3588_GRF0_TSADC_CON			0x0100
+#define RV1126_GRF0_TSADC_CON			0x0100
 
-#define RK3588_GRF0_TSADC_TRM			(0xff0077 << 0)
-#define RK3588_GRF0_TSADC_SHUT_2CRU		(0x30003 << 10)
-#define RK3588_GRF0_TSADC_SHUT_2GPIO		(0x70007 << 12)
+#define RV1126_GRF0_TSADC_TRM			(0xff0077 << 0)
+#define RV1126_GRF0_TSADC_SHUT_2CRU		(0x30003 << 10)
+#define RV1126_GRF0_TSADC_SHUT_2GPIO		(0x70007 << 12)
+
+#define RV1126B_GRF_TSADC_CON0			0x50
+#define RV1126B_GRF_TSADC_CON1			0x54
+#define RV1126B_GRF_TSADC_CON6			0x68
+#define RV1126B_GRF_TSADC_ST1			0x114
+#define RV1126B_UNLOCK_VALUE			0xa5
+#define RV1126B_UNLOCK_VALUE_MASK		(0xff << 16)
+#define RV1126B_UNLOCK_TRIGGER			BIT(8)
+#define RV1126B_UNLOCK_TRIGGER_MASK		(BIT(8) << 16)
+#define RV1126B_MAX_BIAS			0x7f
+#define RV1126B_BIAS_MASK			(0x7f << 16)
+#define RV1126B_CTRL_MASK			(0x8078 << 16)
 
 #define GRF_SARADC_TESTBIT_ON			(0x10001 << 2)
 #define GRF_TSADC_TESTBIT_H_ON			(0x10001 << 2)
@@ -275,6 +308,7 @@ struct rockchip_thermal_data {
 #define GRF_CON_TSADC_CH_INV			(0x10001 << 1)
 
 
+#define RK_MIN_TEMP				(-60000)
 #define RK_MAX_TEMP				(180000)
 
 /**
@@ -582,6 +616,9 @@ static u32 rk_tsadcv2_temp_to_code(const struct chip_tsadc_table *table,
 	unsigned int denom;
 	u32 error = table->data_mask;
 
+	if (table->k)
+		return DIV_ROUND_UP(temp / 100 * table->k, 10000) + table->b;
+
 	low = 0;
 	high = (table->length - 1) - 1; /* ignore the last check for table */
 	mid = (high + low) / 2;
@@ -634,6 +671,13 @@ static int rk_tsadcv2_code_to_temp(const struct chip_tsadc_table *table,
 	unsigned int mid = (low + high) / 2;
 	unsigned int num;
 	unsigned long denom;
+
+	if (table->k) {
+		*temp = (((int)code - table->b) * 10000 / table->k) * 100;
+		if (*temp < RK_MIN_TEMP || *temp > RK_MAX_TEMP)
+			return -EAGAIN;		/* Incorrect reading */
+		return 0;
+	}
 
 	WARN_ON(table->length < 2);
 
@@ -801,6 +845,15 @@ static void rk_tsadcv4_initialize(struct regmap *grf, void __iomem *regs,
 	regmap_write(grf, PX30_GRF_SOC_CON2, GRF_CON_TSADC_CH_INV);
 }
 
+static void rk_tsadcv6_initialize(struct regmap *grf, void __iomem *regs,
+				  enum tshut_polarity tshut_polarity)
+{
+	rk_tsadcv2_initialize(grf, regs, tshut_polarity);
+
+	if (!IS_ERR(grf))
+		regmap_write(grf, RV1126_GRF0_TSADC_CON, RV1126_GRF0_TSADC_TRM);
+}
+
 static void rk_tsadcv7_initialize(struct regmap *grf, void __iomem *regs,
 				  enum tshut_polarity tshut_polarity)
 {
@@ -849,6 +902,25 @@ static void rk_tsadcv8_initialize(struct regmap *grf, void __iomem *regs,
 {
 	writel_relaxed(TSADCV6_AUTO_PERIOD_TIME, regs + TSADCV3_AUTO_PERIOD);
 	writel_relaxed(TSADCV6_AUTO_PERIOD_HT_TIME,
+		       regs + TSADCV3_AUTO_PERIOD_HT);
+	writel_relaxed(TSADCV2_HIGHT_INT_DEBOUNCE_COUNT,
+		       regs + TSADCV3_HIGHT_INT_DEBOUNCE);
+	writel_relaxed(TSADCV2_HIGHT_TSHUT_DEBOUNCE_COUNT,
+		       regs + TSADCV3_HIGHT_TSHUT_DEBOUNCE);
+	if (tshut_polarity == TSHUT_HIGH_ACTIVE)
+		writel_relaxed(TSADCV2_AUTO_TSHUT_POLARITY_HIGH |
+			       TSADCV2_AUTO_TSHUT_POLARITY_MASK,
+			       regs + TSADCV2_AUTO_CON);
+	else
+		writel_relaxed(TSADCV2_AUTO_TSHUT_POLARITY_MASK,
+			       regs + TSADCV2_AUTO_CON);
+}
+
+static void rk_tsadcv14_initialize(struct regmap *grf, void __iomem *regs,
+				   enum tshut_polarity tshut_polarity)
+{
+	writel_relaxed(TSADCV14_AUTO_PERIOD_TIME, regs + TSADCV3_AUTO_PERIOD);
+	writel_relaxed(TSADCV14_AUTO_PERIOD_HT_TIME,
 		       regs + TSADCV3_AUTO_PERIOD_HT);
 	writel_relaxed(TSADCV2_HIGHT_INT_DEBOUNCE_COUNT,
 		       regs + TSADCV3_HIGHT_INT_DEBOUNCE);
@@ -957,6 +1029,25 @@ static int rk_tsadcv4_get_temp(const struct chip_tsadc_table *table,
 	return rk_tsadcv2_code_to_temp(table, val, temp);
 }
 
+/*
+ * TSADC IP revisions from v5 report the temperature directly, as a signed
+ * 17-bit value in units of 0.01 Celsius.
+ */
+static int rk_tsadcv5_get_temp(const struct chip_tsadc_table *table,
+			       int chn, void __iomem *regs, int *temp)
+{
+	u32 val;
+
+	val = readl_relaxed(regs + TSADCV3_DATA(chn));
+	*temp = val & TSADCV6_DATA_MASK;
+	if (val & TSADC_DATA_SIGN_BIT)
+		*temp |= TSADC_DATA_NEGATIVE;
+	*temp *= 10;
+	*temp = clamp(*temp, RK_MIN_TEMP, RK_MAX_TEMP);
+
+	return 0;
+}
+
 static int rk_tsadcv2_alarm_temp(const struct chip_tsadc_table *table,
 				 int chn, void __iomem *regs, int temp)
 {
@@ -1018,6 +1109,32 @@ static int rk_tsadcv3_alarm_temp(const struct chip_tsadc_table *table,
 	return 0;
 }
 
+static int rk_tsadcv4_alarm_temp(const struct chip_tsadc_table *table,
+				 int chn, void __iomem *regs, int temp)
+{
+	u32 alarm_value;
+
+	/*
+	 * In some cases, some sensors didn't need the trip points, the
+	 * set_trips will pass {-INT_MAX, INT_MAX} to trigger tsadc alarm
+	 * in the end, ignore this case and disable the high temperature
+	 * interrupt.
+	 */
+	if (temp == INT_MAX) {
+		writel_relaxed(TSADCV2_INT_SRC_EN_MASK(chn),
+			       regs + TSADCV3_HT_INT_EN);
+		return 0;
+	}
+	/* Make sure the value is valid */
+	if (temp < RK_MIN_TEMP || temp > RK_MAX_TEMP)
+		return -ERANGE;
+	alarm_value = (temp / 10) & TSADCV6_DATA_MASK;
+	writel_relaxed(alarm_value, regs + TSADCV3_COMP_INT(chn));
+	writel_relaxed(TSADCV2_INT_SRC_EN(chn) | TSADCV2_INT_SRC_EN_MASK(chn),
+		       regs + TSADCV3_HT_INT_EN);
+	return 0;
+}
+
 static int rk_tsadcv2_tshut_temp(const struct chip_tsadc_table *table,
 				 int chn, void __iomem *regs, int temp)
 {
@@ -1056,8 +1173,27 @@ static int rk_tsadcv3_tshut_temp(const struct chip_tsadc_table *table,
 	return 0;
 }
 
-static void rk_tsadcv2_tshut_mode(int chn, void __iomem *regs,
-				  enum tshut_mode mode)
+static int rk_tsadcv4_tshut_temp(const struct chip_tsadc_table *table,
+				 int chn, void __iomem *regs, int temp)
+{
+	u32 tshut_value;
+
+	/* Make sure the value is valid */
+	if (temp < RK_MIN_TEMP || temp > RK_MAX_TEMP)
+		return -ERANGE;
+
+	tshut_value = (temp / 10) & TSADCV6_DATA_MASK;
+	writel_relaxed(tshut_value, regs + TSADCV3_COMP_SHUT(chn));
+
+	/* TSHUT will be valid */
+	writel_relaxed(TSADCV3_AUTO_SRC_EN(chn) | TSADCV3_AUTO_SRC_EN_MASK(chn),
+		       regs + TSADCV3_AUTO_SRC_CON);
+
+	return 0;
+}
+
+static void rk_tsadcv2_tshut_mode(struct regmap *grf, int chn,
+				  void __iomem *regs, enum tshut_mode mode)
 {
 	u32 val;
 
@@ -1073,8 +1209,23 @@ static void rk_tsadcv2_tshut_mode(int chn, void __iomem *regs,
 	writel_relaxed(val, regs + TSADCV2_INT_EN);
 }
 
-static void rk_tsadcv4_tshut_mode(int chn, void __iomem *regs,
-				  enum tshut_mode mode)
+static void rk_tsadcv3_tshut_mode(struct regmap *grf, int chn,
+				  void __iomem *regs, enum tshut_mode mode)
+{
+	if (!IS_ERR(grf)) {
+		if (mode == TSHUT_MODE_GPIO)
+			regmap_write(grf, RV1126_GRF0_TSADC_CON,
+				     RV1126_GRF0_TSADC_SHUT_2GPIO);
+		else
+			regmap_write(grf, RV1126_GRF0_TSADC_CON,
+				     RV1126_GRF0_TSADC_SHUT_2CRU);
+	}
+
+	rk_tsadcv2_tshut_mode(grf, chn, regs, mode);
+}
+
+static void rk_tsadcv4_tshut_mode(struct regmap *grf, int chn,
+				  void __iomem *regs, enum tshut_mode mode)
 {
 	u32 val_gpio, val_cru;
 
@@ -1089,6 +1240,15 @@ static void rk_tsadcv4_tshut_mode(int chn, void __iomem *regs,
 	writel_relaxed(val_cru, regs + TSADCV3_HSHUT_CRU_INT_EN);
 }
 
+static int rk_tsadcv1_get_trim_code(const struct chip_tsadc_table *table,
+				    int code, int trim_base, int trim_base_frac)
+{
+	u32 base_code = (trim_base * table->k +
+			 trim_base_frac * table->k / 10) / 1000 + table->b;
+
+	return code - base_code;
+}
+
 static int rk_tsadcv2_get_trim_code(const struct chip_tsadc_table *table,
 				    int code, int trim_base, int trim_base_frac)
 {
@@ -1096,6 +1256,34 @@ static int rk_tsadcv2_get_trim_code(const struct chip_tsadc_table *table,
 	u32 base_code = rk_tsadcv2_temp_to_code(table, temp);
 
 	return code - base_code;
+}
+
+static void rv1126b_tsadc_phy_init(struct rockchip_thermal_data *thermal)
+{
+	struct regmap *grf = thermal->grf;
+	u32 val = 0;
+
+	/*
+	 * Keep the bias the boot firmware (or hardware default) left in place
+	 * on first init, and restore it on subsequent ones (resume).
+	 */
+	if (!thermal->phy_bias) {
+		regmap_read(grf, RV1126B_GRF_TSADC_CON6, &val);
+		thermal->phy_bias = val & RV1126B_MAX_BIAS;
+	} else {
+		regmap_write(grf, RV1126B_GRF_TSADC_CON6,
+			     thermal->phy_bias | RV1126B_BIAS_MASK);
+	}
+	regmap_read(grf, RV1126B_GRF_TSADC_ST1, &val);
+	dev_dbg(&thermal->pdev->dev, "phy width=0x%x, bias=0x%x\n",
+		val, thermal->phy_bias);
+
+	regmap_write(grf, RV1126B_GRF_TSADC_CON0, RV1126B_CTRL_MASK);
+	regmap_write(grf, RV1126B_GRF_TSADC_CON1,
+		     RV1126B_UNLOCK_VALUE | RV1126B_UNLOCK_VALUE_MASK);
+	regmap_write(grf, RV1126B_GRF_TSADC_CON1,
+		     RV1126B_UNLOCK_TRIGGER | RV1126B_UNLOCK_TRIGGER_MASK);
+	regmap_write(grf, RV1126B_GRF_TSADC_CON1, RV1126B_UNLOCK_TRIGGER_MASK);
 }
 
 static const struct rockchip_tsadc_chip px30_tsadc_data = {
@@ -1141,6 +1329,49 @@ static const struct rockchip_tsadc_chip rv1108_tsadc_data = {
 		.data_mask = TSADCV2_DATA_MASK,
 		.mode = ADC_INCREMENT,
 	},
+};
+
+static const struct rockchip_tsadc_chip rv1126_tsadc_data = {
+	/* cpu or npu, depending on instance */
+	.chn_offset = 0,
+	.chn_num = 1, /* one channel for tsadc */
+	.grf_required = true,
+	.tshut_mode = TSHUT_MODE_CRU, /* default TSHUT via CRU */
+	.tshut_polarity = TSHUT_LOW_ACTIVE, /* default TSHUT LOW ACTIVE */
+	.tshut_temp = 95000,
+	.initialize = rk_tsadcv6_initialize,
+	.irq_ack = rk_tsadcv3_irq_ack,
+	.control = rk_tsadcv2_control,
+	.get_temp = rk_tsadcv2_get_temp,
+	.set_alarm_temp = rk_tsadcv2_alarm_temp,
+	.set_tshut_temp = rk_tsadcv2_tshut_temp,
+	.set_tshut_mode = rk_tsadcv3_tshut_mode,
+	.get_trim_code = rk_tsadcv1_get_trim_code,
+	.trim_slope = 500,
+	.table = {
+		.k = 2263,
+		.b = 2704,
+		.data_mask = TSADCV2_DATA_MASK,
+		.mode = ADC_INCREMENT,
+	},
+};
+
+static const struct rockchip_tsadc_chip rv1126b_tsadc_data = {
+	/* cpu */
+	.chn_offset = 0,
+	.chn_num = 1, /* one channel for tsadc */
+	.grf_required = true,
+	.tshut_mode = TSHUT_MODE_CRU, /* default TSHUT via CRU */
+	.tshut_polarity = TSHUT_LOW_ACTIVE, /* default TSHUT LOW ACTIVE */
+	.tshut_temp = 95000,
+	.phy_init = rv1126b_tsadc_phy_init,
+	.initialize = rk_tsadcv14_initialize,
+	.irq_ack = rk_tsadcv4_irq_ack,
+	.control = rk_tsadcv4_control,
+	.get_temp = rk_tsadcv5_get_temp,
+	.set_alarm_temp = rk_tsadcv4_alarm_temp,
+	.set_tshut_temp = rk_tsadcv4_tshut_temp,
+	.set_tshut_mode = rk_tsadcv4_tshut_mode,
 };
 
 static const struct rockchip_tsadc_chip rk3228_tsadc_data = {
@@ -1358,6 +1589,14 @@ static const struct of_device_id of_rockchip_thermal_match[] = {
 	{
 		.compatible = "rockchip,rv1108-tsadc",
 		.data = (void *)&rv1108_tsadc_data,
+	},
+	{
+		.compatible = "rockchip,rv1126-tsadc",
+		.data = (void *)&rv1126_tsadc_data,
+	},
+	{
+		.compatible = "rockchip,rv1126b-tsadc",
+		.data = (void *)&rv1126b_tsadc_data,
 	},
 	{
 		.compatible = "rockchip,rk3228-tsadc",
@@ -1656,7 +1895,8 @@ rockchip_thermal_register_sensor(struct platform_device *pdev,
 
 	tshut_temp = min(thermal->tshut_temp + sensor->trim_temp, RK_MAX_TEMP);
 
-	tsadc->set_tshut_mode(id, thermal->regs, thermal->tshut_mode);
+	tsadc->set_tshut_mode(thermal->grf, id, thermal->regs,
+			      thermal->tshut_mode);
 
 	error = tsadc->set_tshut_temp(&tsadc->table, id, thermal->regs, tshut_temp);
 	if (error)
@@ -1737,12 +1977,20 @@ static int rockchip_thermal_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, PTR_ERR(thermal->pclk),
 				     "failed to get apb_pclk clock.\n");
 
+	thermal->phy_clk = devm_clk_get_optional_enabled(&pdev->dev, "phy");
+	if (IS_ERR(thermal->phy_clk))
+		return dev_err_probe(&pdev->dev, PTR_ERR(thermal->phy_clk),
+				     "failed to get phy clock.\n");
+
 	rockchip_thermal_reset_controller(thermal->reset);
 
 	error = rockchip_configure_from_dt(&pdev->dev, np, thermal);
 	if (error)
 		return dev_err_probe(&pdev->dev, error,
 				"failed to parse device tree data\n");
+
+	if (thermal->chip->phy_init)
+		thermal->chip->phy_init(thermal);
 
 	thermal->chip->initialize(thermal->grf, thermal->regs,
 				  thermal->tshut_polarity);
@@ -1817,6 +2065,7 @@ static int __maybe_unused rockchip_thermal_suspend(struct device *dev)
 
 	thermal->chip->control(thermal->regs, false);
 
+	clk_disable(thermal->phy_clk);
 	clk_disable(thermal->pclk);
 	clk_disable(thermal->clk);
 
@@ -1844,7 +2093,17 @@ static int __maybe_unused rockchip_thermal_resume(struct device *dev)
 		return error;
 	}
 
+	error = clk_enable(thermal->phy_clk);
+	if (error) {
+		clk_disable(thermal->pclk);
+		clk_disable(thermal->clk);
+		return error;
+	}
+
 	rockchip_thermal_reset_controller(thermal->reset);
+
+	if (tsadc->phy_init)
+		tsadc->phy_init(thermal);
 
 	tsadc->initialize(thermal->grf, thermal->regs, thermal->tshut_polarity);
 
@@ -1854,8 +2113,8 @@ static int __maybe_unused rockchip_thermal_resume(struct device *dev)
 		tshut_temp = min(thermal->tshut_temp + sensor->trim_temp,
 				 RK_MAX_TEMP);
 
-		tsadc->set_tshut_mode(sensor->id, thermal->regs,
-					      thermal->tshut_mode);
+		tsadc->set_tshut_mode(thermal->grf, sensor->id, thermal->regs,
+				      thermal->tshut_mode);
 
 		error = tsadc->set_tshut_temp(&thermal->chip->table,
 					      sensor->id, thermal->regs,
