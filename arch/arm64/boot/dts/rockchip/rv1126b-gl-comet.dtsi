@@ -158,6 +158,20 @@
 		#size-cells = <1>;
 		ranges;
 
+		/*
+		 * rkcif and the encoder run without their IOMMUs, so capture and
+		 * encode buffers are physically contiguous. 4K30 takes about
+		 * 78 MiB (three UYVY capture buffers plus the encoder's), more
+		 * than the defconfig's 64 MiB. Reusable: the pages serve movable
+		 * allocations while no buffers need them.
+		 */
+		linux,cma {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x0c000000>;
+			linux,cma-default;
+		};
+
 		/* where GL's firmware keeps it, so crash logs survive a reset */
 		ramoops@7f000000 {
 			compatible = "ramoops";
