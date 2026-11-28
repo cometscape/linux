@@ -190,6 +190,21 @@
 		status = "disabled";
 	};
 
+	/* Same SAI block as RK3576's (the driver reads its version register) */
+	sai2: sai@20980000 {
+		compatible = "rockchip,rv1126b-sai", "rockchip,rk3576-sai";
+		reg = <0x20980000 0x1000>;
+		interrupts = <GIC_SPI 181 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru MCLK_SAI2>, <&cru HCLK_SAI2>;
+		clock-names = "mclk", "hclk";
+		dmas = <&dmac 21>, <&dmac 20>;
+		dma-names = "tx", "rx";
+		resets = <&cru SRST_M_SAI2>, <&cru SRST_H_SAI2>;
+		reset-names = "m", "h";
+		#sound-dai-cells = <0>;
+		status = "disabled";
+	};
+
 	wdt: watchdog@20b60000 {
 		compatible = "rockchip,rv1126b-wdt", "snps,dw-wdt";
 		reg = <0x20b60000 0x100>;
@@ -197,6 +212,16 @@
 		clocks = <&cru TCLK_WDT_NS>, <&cru PCLK_WDT_NS>;
 		clock-names = "tclk", "pclk";
 		resets = <&cru SRST_T_WDT_NS>;
+	};
+
+	/* Rockchip's DMA controller (not a PL330); the SAIs' DMA */
+	dmac: dma-controller@20b80000 {
+		compatible = "rockchip,rv1126b-dma", "rockchip,dma";
+		reg = <0x20b80000 0x2000>;
+		interrupts = <GIC_SPI 81 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru ACLK_RKDMA>, <&cru PCLK_RKDMA>;
+		clock-names = "aclk", "pclk";
+		#dma-cells = <1>;
 	};
 
 	otp: efuse@20b90000 {
@@ -594,6 +619,43 @@
 				rockchip,pins =
 					/* pwm1m1_ch1 */
 					<5 RK_PD2 7 &pcfg_pull_none>;
+			};
+		};
+
+		sai2 {
+			/omit-if-no-ref/
+			sai2m1_lrck_pins: sai2m1-lrck-pins {
+				rockchip,pins =
+					/* sai2_lrck_m1 */
+					<5 RK_PA7 5 &pcfg_pull_none>;
+			};
+
+			/omit-if-no-ref/
+			sai2m1_mclk_pins: sai2m1-mclk-pins {
+				rockchip,pins =
+					/* sai2_mclk_m1 */
+					<5 RK_PA3 5 &pcfg_pull_none>;
+			};
+
+			/omit-if-no-ref/
+			sai2m1_sclk_pins: sai2m1-sclk-pins {
+				rockchip,pins =
+					/* sai2_sclk_m1 */
+					<5 RK_PA5 5 &pcfg_pull_none>;
+			};
+
+			/omit-if-no-ref/
+			sai2m1_sdi0_pins: sai2m1-sdi0-pins {
+				rockchip,pins =
+					/* sai2_sdi0_m1 */
+					<5 RK_PA6 5 &pcfg_pull_none>;
+			};
+
+			/omit-if-no-ref/
+			sai2m1_sdo_pins: sai2m1-sdo-pins {
+				rockchip,pins =
+					/* sai2_sdo_m1 */
+					<5 RK_PA4 5 &pcfg_pull_none>;
 			};
 		};
 
