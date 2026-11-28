@@ -120,6 +120,33 @@
 		regulator-settling-time-up-us = <250>;
 	};
 
+	/*
+	 * HDMI audio: the LT6911C sends the source's audio as I2S, as bit
+	 * and frame clock master, into SAI2. The bridge has no codec driver;
+	 * a capture-only stand-in codec gives the card its codec DAI.
+	 */
+	hdmiin_codec: hdmiin-codec {
+		compatible = "linux,spdif-dir";
+		#sound-dai-cells = <0>;
+	};
+
+	hdmiin-sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "rockchip,hdmiin_sound";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,mclk-fs = <256>;
+		simple-audio-card,bitclock-master = <&hdmiin_codec_dai>;
+		simple-audio-card,frame-master = <&hdmiin_codec_dai>;
+
+		simple-audio-card,cpu {
+			sound-dai = <&sai2>;
+		};
+
+		hdmiin_codec_dai: simple-audio-card,codec {
+			sound-dai = <&hdmiin_codec>;
+		};
+	};
+
 	/* 1 GiB of RAM; U-Boot fills in the exact size. */
 	memory@40000000 {
 		device_type = "memory";
@@ -371,6 +398,14 @@
 };
 
 &rkvenc {
+	status = "okay";
+};
+
+/* HDMI audio from the LT6911C, on SAI2's M1 pins as in GL's device tree */
+&sai2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&sai2m1_lrck_pins &sai2m1_sclk_pins &sai2m1_sdi0_pins
+		     &sai2m1_sdo_pins &sai2m1_mclk_pins>;
 	status = "okay";
 };
 
