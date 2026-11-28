@@ -91,6 +91,21 @@
 		regulator-min-microvolt = <5000000>;
 		regulator-max-microvolt = <5000000>;
 	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/* where GL's firmware keeps it, so crash logs survive a reset */
+		ramoops@8000000 {
+			compatible = "ramoops";
+			reg = <0x8000000 0x100000>;
+			record-size = <0x20000>;
+			console-size = <0x40000>;
+			pmsg-size = <0x40000>;
+		};
+	};
 };
 
 &emmc {
