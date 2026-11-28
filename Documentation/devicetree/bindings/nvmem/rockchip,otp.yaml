@@ -18,16 +18,17 @@ properties:
       - rockchip,rk3568-otp
       - rockchip,rk3576-otp
       - rockchip,rk3588-otp
+      - rockchip,rv1126-otp
 
   reg:
     maxItems: 1
 
   clocks:
-    minItems: 3
+    minItems: 2
     maxItems: 4
 
   clock-names:
-    minItems: 3
+    minItems: 2
     maxItems: 4
 
   resets:
@@ -43,8 +44,6 @@ required:
   - reg
   - clocks
   - clock-names
-  - resets
-  - reset-names
 
 allOf:
   - $ref: nvmem.yaml#
@@ -60,6 +59,7 @@ allOf:
     then:
       properties:
         clocks:
+          minItems: 3
           maxItems: 3
         clock-names:
           items:
@@ -109,6 +109,7 @@ allOf:
     then:
       properties:
         clocks:
+          minItems: 3
           maxItems: 3
         clock-names:
           items:
@@ -148,6 +149,27 @@ allOf:
             - const: otp
             - const: apb
             - const: arb
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            enum:
+              - rockchip,rv1126-otp
+    then:
+      properties:
+        clocks:
+          maxItems: 2
+        clock-names:
+          items:
+            - const: otp
+            - const: apb_pclk
+        resets: false
+        reset-names: false
+    else:
+      required:
+        - resets
+        - reset-names
 
 unevaluatedProperties: false
 
