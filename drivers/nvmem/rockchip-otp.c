@@ -67,6 +67,16 @@
 #define RK3588_AUTO_EN			BIT(0)
 #define RK3588_RD_DONE			BIT(1)
 
+#define RV1126_OTP_NVM_CEB		0x00
+#define RV1126_OTP_NVM_RSTB		0x04
+#define RV1126_OTP_NVM_ST		0x18
+#define RV1126_OTP_NVM_RADDR		0x1c
+#define RV1126_OTP_NVM_RSTART		0x20
+#define RV1126_OTP_NVM_RDATA		0x24
+#define RV1126_OTP_READ_ST		0x30
+#define RV1126_OTP_ST_CEB_DONE		BIT(0)
+#define RV1126_OTP_ST_RSTB_DONE		BIT(2)
+
 struct rockchip_data {
 	int size;
 	int read_offset;
@@ -74,6 +84,7 @@ struct rockchip_data {
 	const char * const *clks;
 	int num_clks;
 	nvmem_reg_read_t reg_read;
+	bool no_resets;	/* the controller has no reset line */
 };
 
 struct rockchip_otp {
@@ -266,6 +277,50 @@ static int rk3588_otp_read(void *context, unsigned int offset,
 	return ret;
 }
 
+static int rv1126_otp_read(void *context, unsigned int offset,
+			   void *val, size_t bytes)
+{
+	struct rockchip_otp *otp = context;
+	u8 *buf = val;
+	u32 status;
+	int ret;
+
+	/* Bring the array out of standby: chip enable, then reset release */
+	writel(0x0, otp->base + RV1126_OTP_NVM_CEB);
+	ret = readl_poll_timeout_atomic(otp->base + RV1126_OTP_NVM_ST, status,
+					status & RV1126_OTP_ST_CEB_DONE, 1,
+					OTPC_TIMEOUT);
+	if (ret < 0) {
+		dev_err(otp->dev, "timeout during set ceb\n");
+		return ret;
+	}
+
+	writel(0x1, otp->base + RV1126_OTP_NVM_RSTB);
+	ret = readl_poll_timeout_atomic(otp->base + RV1126_OTP_NVM_ST, status,
+					status & RV1126_OTP_ST_RSTB_DONE, 1,
+					OTPC_TIMEOUT);
+	if (ret < 0) {
+		dev_err(otp->dev, "timeout during set rstb\n");
+		return ret;
+	}
+
+	while (bytes--) {
+		writel(offset++, otp->base + RV1126_OTP_NVM_RADDR);
+		writel(0x1, otp->base + RV1126_OTP_NVM_RSTART);
+		ret = readl_poll_timeout_atomic(otp->base + RV1126_OTP_READ_ST,
+						status, status == 0, 1,
+						OTPC_TIMEOUT);
+		if (ret < 0) {
+			dev_err(otp->dev, "timeout during read\n");
+			return ret;
+		}
+
+		*buf++ = readb(otp->base + RV1126_OTP_NVM_RDATA);
+	}
+
+	return 0;
+}
+
 static int rockchip_otp_read(void *context, unsigned int offset,
 			     void *val, size_t bytes)
 {
@@ -375,6 +430,18 @@ static const struct rockchip_data rk3588_data = {
 	.reg_read = rk3588_otp_read,
 };
 
+static const char * const rv1126_otp_clocks[] = {
+	"otp", "apb_pclk",
+};
+
+static const struct rockchip_data rv1126_data = {
+	.size = 0x200,
+	.clks = rv1126_otp_clocks,
+	.num_clks = ARRAY_SIZE(rv1126_otp_clocks),
+	.reg_read = rv1126_otp_read,
+	.no_resets = true,
+};
+
 static const struct of_device_id rockchip_otp_match[] = {
 	{
 		.compatible = "rockchip,px30-otp",
@@ -395,6 +462,10 @@ static const struct of_device_id rockchip_otp_match[] = {
 	{
 		.compatible = "rockchip,rk3588-otp",
 		.data = &rk3588_data,
+	},
+	{
+		.compatible = "rockchip,rv1126-otp",
+		.data = &rv1126_data,
 	},
 	{ /* sentinel */ },
 };
@@ -436,7 +507,10 @@ static int rockchip_otp_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to get clocks\n");
 
-	otp->rst = devm_reset_control_array_get_exclusive(dev);
+	if (data->no_resets)
+		otp->rst = devm_reset_control_array_get_optional_exclusive(dev);
+	else
+		otp->rst = devm_reset_control_array_get_exclusive(dev);
 	if (IS_ERR(otp->rst))
 		return dev_err_probe(dev, PTR_ERR(otp->rst),
 				     "failed to get resets\n");
