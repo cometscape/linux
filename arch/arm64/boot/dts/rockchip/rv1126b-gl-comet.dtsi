@@ -153,6 +153,21 @@
 		reg = <0x40000000 0x40000000>;
 	};
 
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/* where GL's firmware keeps it, so crash logs survive a reset */
+		ramoops@7f000000 {
+			compatible = "ramoops";
+			reg = <0x7f000000 0x100000>;
+			record-size = <0x20000>;
+			console-size = <0x40000>;
+			pmsg-size = <0x40000>;
+		};
+	};
+
 	/* VBUS for the USB-A host port */
 	vcc5v0_u2host: regulator-vcc5v0-u2host {
 		compatible = "regulator-fixed";
