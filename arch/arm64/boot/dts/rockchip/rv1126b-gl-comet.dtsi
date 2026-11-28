@@ -95,6 +95,10 @@
 	status = "okay";
 };
 
+&tsadc {
+	status = "okay";
+};
+
 /*
  * USB-C to the target: always a gadget (HID, mass storage) for the KVM,
  * USB 2.0 only, as on GL's firmware.
