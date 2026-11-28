@@ -24,6 +24,8 @@ properties:
       - rockchip,rk3576-tsadc
       - rockchip,rk3588-tsadc
       - rockchip,rv1108-tsadc
+      - rockchip,rv1126-tsadc
+      - rockchip,rv1126b-tsadc
 
   reg:
     maxItems: 1
@@ -33,20 +35,24 @@ properties:
 
   clocks:
     minItems: 2
-    maxItems: 2
+    maxItems: 3
 
   clock-names:
+    minItems: 2
     items:
       - const: tsadc
       - const: apb_pclk
+      - const: phy
 
   nvmem-cells:
+    minItems: 1
     items:
       - description: cell handle to where the trim's base temperature is stored
       - description:
           cell handle to where the trim's tenths of Celsius base value is stored
 
   nvmem-cell-names:
+    minItems: 1
     items:
       - const: trim_base
       - const: trim_base_frac
@@ -128,6 +134,8 @@ allOf:
               - rockchip,rk3366-tsadc
               - rockchip,rk3399-tsadc
               - rockchip,rk3568-tsadc
+              - rockchip,rv1126-tsadc
+              - rockchip,rv1126b-tsadc
     then:
       required:
         - rockchip,grf
@@ -139,7 +147,9 @@ allOf:
         properties:
           compatible:
             contains:
-              const: rockchip,rk3568-tsadc
+              enum:
+                - rockchip,rk3568-tsadc
+                - rockchip,rv1126-tsadc
     then:
       properties:
         nvmem-cells: false
@@ -152,9 +162,48 @@ allOf:
               enum:
                 - rockchip,rk3568-tsadc
                 - rockchip,rk3576-tsadc
+                - rockchip,rv1126-tsadc
     then:
       patternProperties:
         "@[0-9a-f]+$": false
+  - if:
+      not:
+        properties:
+          compatible:
+            contains:
+              enum:
+                - rockchip,rv1126-tsadc
+                - rockchip,rv1126b-tsadc
+    then:
+      properties:
+        clocks:
+          maxItems: 2
+        clock-names:
+          maxItems: 2
+  - if:
+      properties:
+        compatible:
+          contains:
+            enum:
+              - rockchip,rv1126-tsadc
+              - rockchip,rv1126b-tsadc
+    then:
+      properties:
+        clocks:
+          minItems: 3
+        clock-names:
+          minItems: 3
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: rockchip,rk3568-tsadc
+    then:
+      properties:
+        nvmem-cells:
+          minItems: 2
+        nvmem-cell-names:
+          minItems: 2
 
 unevaluatedProperties: false
 
