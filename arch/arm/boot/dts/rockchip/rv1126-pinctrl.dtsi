@@ -225,6 +225,38 @@
 			<3 RK_PB5 3 &pcfg_pull_none>;
 		};
 	};
+	i2s2 {
+		/omit-if-no-ref/
+		i2s2m1_lrck: i2s2m1-lrck {
+			rockchip,pins =
+			/* i2s2_lrck_m1 */
+			<2 RK_PB2 2 &pcfg_pull_none>;
+		};
+		/omit-if-no-ref/
+		i2s2m1_mclk: i2s2m1-mclk {
+			rockchip,pins =
+			/* i2s2_mclk_m1 */
+			<2 RK_PB3 2 &pcfg_pull_none>;
+		};
+		/omit-if-no-ref/
+		i2s2m1_sclk: i2s2m1-sclk {
+			rockchip,pins =
+			/* i2s2_sclk_m1 */
+			<2 RK_PB1 2 &pcfg_pull_none>;
+		};
+		/omit-if-no-ref/
+		i2s2m1_sdi: i2s2m1-sdi {
+			rockchip,pins =
+			/* i2s2_sdi_m1 */
+			<2 RK_PB0 2 &pcfg_pull_none>;
+		};
+		/omit-if-no-ref/
+		i2s2m1_sdo: i2s2m1-sdo {
+			rockchip,pins =
+			/* i2s2_sdo_m1 */
+			<2 RK_PA7 2 &pcfg_pull_none>;
+		};
+	};
 	pwm0 {
 		/omit-if-no-ref/
 		pwm0m0_pins: pwm0m0-pins {
