@@ -18,6 +18,7 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/regmap.h>
 #include <media/videobuf2-dma-contig.h>
+#include <media/v4l2-event.h>
 #include <media/v4l2-fwnode.h>
 #include <linux/iommu.h>
 #include <soc/rockchip/rockchip-system-status.h>
@@ -3023,6 +3024,29 @@ static void rkcif_exp_work(struct work_struct *exp_work)
 	priv->frame_idx.total_frame_idx = stream->frame_idx;
 }
 
+/*
+ * Pass a sensor's events (an HDMI receiver's SOURCE_CHANGE) on to the
+ * capture nodes, where streamers subscribe to them. Only subscribers get
+ * them, so queueing on every registered stream node is harmless.
+ */
+static void rkcif_v4l2_notify(struct v4l2_subdev *sd, unsigned int notification,
+			      void *arg)
+{
+	struct rkcif_device *cif_dev =
+		container_of(sd->v4l2_dev, struct rkcif_device, v4l2_dev);
+	int i;
+
+	if (notification != V4L2_DEVICE_NOTIFY_EVENT)
+		return;
+
+	for (i = 0; i < RKCIF_MULTI_STREAMS_NUM; i++) {
+		struct video_device *vdev = &cif_dev->stream[i].vnode.vdev;
+
+		if (video_is_registered(vdev))
+			v4l2_event_queue(vdev, arg);
+	}
+}
+
 int rkcif_plat_init(struct rkcif_device *cif_dev, struct device_node *node, int inf_id)
 {
 	struct device *dev = cif_dev->dev;
@@ -3158,6 +3182,7 @@ int rkcif_plat_init(struct rkcif_device *cif_dev, struct device_node *node, int 
 	cif_dev->media_dev.dev = dev;
 	v4l2_dev = &cif_dev->v4l2_dev;
 	v4l2_dev->mdev = &cif_dev->media_dev;
+	v4l2_dev->notify = rkcif_v4l2_notify;
 	strscpy(v4l2_dev->name, dev_name(dev), sizeof(v4l2_dev->name));
 
 	ret = v4l2_device_register(cif_dev->dev, &cif_dev->v4l2_dev);

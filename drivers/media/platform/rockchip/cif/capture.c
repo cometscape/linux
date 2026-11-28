@@ -10108,16 +10108,100 @@ static const struct v4l2_file_operations rkcif_fops = {
 #endif
 };
 
+/*
+ * DV timings and source-change events for HDMI receivers (LT6911C and the
+ * like): the capture node passes the timings ioctls to the terminal sensor
+ * subdev, and dev.c forwards the subdev's SOURCE_CHANGE events here.
+ * Streamers such as uStreamer (--dv-timings) then follow the source
+ * resolution, as with tc358743 on other platforms.
+ */
+static struct v4l2_subdev *rkcif_dv_sensor(struct file *file)
+{
+	struct v4l2_subdev *sd;
+
+	get_remote_terminal_sensor(video_drvdata(file), &sd);
+	return sd;
+}
+
 static int rkcif_enum_input(struct file *file, void *priv,
 			    struct v4l2_input *input)
 {
+	struct v4l2_subdev *sd;
+
 	if (input->index > 0)
 		return -EINVAL;
 
 	input->type = V4L2_INPUT_TYPE_CAMERA;
 	strscpy(input->name, "Camera", sizeof(input->name));
 
+	sd = rkcif_dv_sensor(file);
+	if (sd && v4l2_subdev_has_op(sd, pad, query_dv_timings))
+		input->capabilities = V4L2_IN_CAP_DV_TIMINGS;
+
 	return 0;
+}
+
+static int rkcif_query_dv_timings(struct file *file, void *fh,
+				  struct v4l2_dv_timings *timings)
+{
+	struct v4l2_subdev *sd = rkcif_dv_sensor(file);
+
+	if (!sd)
+		return -ENOTTY;
+	return v4l2_subdev_call(sd, pad, query_dv_timings, 0, timings);
+}
+
+static int rkcif_g_dv_timings(struct file *file, void *fh,
+			      struct v4l2_dv_timings *timings)
+{
+	struct v4l2_subdev *sd = rkcif_dv_sensor(file);
+
+	if (!sd)
+		return -ENOTTY;
+	return v4l2_subdev_call(sd, pad, g_dv_timings, 0, timings);
+}
+
+static int rkcif_s_dv_timings(struct file *file, void *fh,
+			      struct v4l2_dv_timings *timings)
+{
+	struct rkcif_stream *stream = video_drvdata(file);
+	struct v4l2_subdev *sd = rkcif_dv_sensor(file);
+
+	if (!sd)
+		return -ENOTTY;
+	if (vb2_is_busy(&stream->vnode.buf_queue))
+		return -EBUSY;
+	return v4l2_subdev_call(sd, pad, s_dv_timings, 0, timings);
+}
+
+static int rkcif_enum_dv_timings(struct file *file, void *fh,
+				 struct v4l2_enum_dv_timings *timings)
+{
+	struct v4l2_subdev *sd = rkcif_dv_sensor(file);
+
+	if (!sd)
+		return -ENOTTY;
+	timings->pad = 0;
+	return v4l2_subdev_call(sd, pad, enum_dv_timings, timings);
+}
+
+static int rkcif_dv_timings_cap(struct file *file, void *fh,
+				struct v4l2_dv_timings_cap *cap)
+{
+	struct v4l2_subdev *sd = rkcif_dv_sensor(file);
+
+	if (!sd)
+		return -ENOTTY;
+	cap->pad = 0;
+	return v4l2_subdev_call(sd, pad, dv_timings_cap, cap);
+}
+
+static int rkcif_subscribe_event(struct v4l2_fh *fh,
+				 const struct v4l2_event_subscription *sub)
+{
+	if (sub->type == V4L2_EVENT_SOURCE_CHANGE)
+		return v4l2_src_change_event_subscribe(fh, sub);
+	return v4l2_ctrl_subscribe_event(fh, sub);
 }
 
 static int rkcif_try_fmt_vid_cap_mplane(struct file *file, void *fh,
@@ -11301,6 +11385,13 @@ static const struct v4l2_ioctl_ops rkcif_v4l2_ioctl_ops = {
 	.vidioc_g_selection = rkcif_g_selection,
 	.vidioc_enum_frameintervals = rkcif_enum_frameintervals,
 	.vidioc_enum_framesizes = rkcif_enum_framesizes,
+	.vidioc_query_dv_timings = rkcif_query_dv_timings,
+	.vidioc_g_dv_timings = rkcif_g_dv_timings,
+	.vidioc_s_dv_timings = rkcif_s_dv_timings,
+	.vidioc_enum_dv_timings = rkcif_enum_dv_timings,
+	.vidioc_dv_timings_cap = rkcif_dv_timings_cap,
+	.vidioc_subscribe_event = rkcif_subscribe_event,
+	.vidioc_unsubscribe_event = v4l2_event_unsubscribe,
 	.vidioc_default = rkcif_ioctl_default,
 };
 
