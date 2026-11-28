@@ -4,6 +4,7 @@
  */
 
 #include <dt-bindings/clock/rockchip,rv1126b-cru.h>
+#include <dt-bindings/power/rockchip,rv1126b-power-controller.h>
 #include <dt-bindings/reset/rockchip,rv1126b-cru.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
@@ -133,6 +134,35 @@
 		clocks = <&cru TCLK_WDT_NS>, <&cru PCLK_WDT_NS>;
 		clock-names = "tclk", "pclk";
 		resets = <&cru SRST_T_WDT_NS>;
+	};
+
+	pmu: power-management@20838000 {
+		compatible = "rockchip,rv1126b-pmu", "syscon", "simple-mfd";
+		reg = <0x20838000 0x400>;
+
+		power: power-controller {
+			compatible = "rockchip,rv1126b-power-controller";
+			#power-domain-cells = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			power-domain@RV1126B_PD_NPU {
+				reg = <RV1126B_PD_NPU>;
+				clocks = <&cru HCLK_RKNN>;
+				#power-domain-cells = <0>;
+			};
+
+			power-domain@RV1126B_PD_VDO {
+				reg = <RV1126B_PD_VDO>;
+				clocks = <&cru ACLK_RKVDEC_ROOT>;
+				#power-domain-cells = <0>;
+			};
+
+			power-domain@RV1126B_PD_AIISP {
+				reg = <RV1126B_PD_AIISP>;
+				#power-domain-cells = <0>;
+			};
+		};
 	};
 
 	gic: interrupt-controller@21201000 {
