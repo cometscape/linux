@@ -42,6 +42,18 @@
 		regulator-min-microvolt = <1800000>;
 		regulator-max-microvolt = <1800000>;
 	};
+
+	/* VBUS for the USB-A host port */
+	vcc5v0_u2host: regulator-vcc5v0-u2host {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_u2host";
+		enable-active-high;
+		gpio = <&gpio0 RK_PB6 GPIO_ACTIVE_HIGH>;
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+	};
 };
 
 &emmc {
@@ -101,6 +113,24 @@
 };
 
 &u2phy_otg {
+	status = "okay";
+};
+
+/* USB-A host port */
+&usb2phy1 {
+	status = "okay";
+};
+
+&u2phy_host {
+	phy-supply = <&vcc5v0_u2host>;
+	status = "okay";
+};
+
+&usb_host_ehci {
+	status = "okay";
+};
+
+&usb_host_ohci {
 	status = "okay";
 };
 
