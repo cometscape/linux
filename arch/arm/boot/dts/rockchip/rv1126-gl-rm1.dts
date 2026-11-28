@@ -97,6 +97,21 @@
 		#size-cells = <1>;
 		ranges;
 
+		/*
+		 * rkcif and the encoder run without their IOMMUs, so capture and
+		 * encode buffers are physically contiguous: 1440p60 already takes
+		 * 48 MiB of the defconfig's 64. Reusable: the pages serve movable
+		 * allocations while no buffers need them. Kept in lowmem (below
+		 * 752 MiB with the 3G/1G split), where the default area would be.
+		 */
+		linux,cma {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x0c000000>;
+			alloc-ranges = <0x0 0x2f000000>;
+			linux,cma-default;
+		};
+
 		/* where GL's firmware keeps it, so crash logs survive a reset */
 		ramoops@8000000 {
 			compatible = "ramoops";
