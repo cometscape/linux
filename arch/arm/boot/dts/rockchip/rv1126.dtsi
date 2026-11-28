@@ -615,6 +615,28 @@
 		status = "disabled";
 	};
 
+	otp: efuse@ff5c0000 {
+		compatible = "rockchip,rv1126-otp";
+		reg = <0xff5c0000 0x1000>;
+		clocks = <&cru CLK_OTP>, <&cru PCLK_OTP>;
+		clock-names = "otp", "apb_pclk";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		otp_id: id@7 {
+			reg = <0x07 0x10>;
+		};
+
+		cpu_tsadc_trim: cpu-tsadc-trim@23 {
+			reg = <0x23 0x2>;
+			bits = <0 12>;
+		};
+
+		tsadc_trim_base: tsadc-trim-base@27 {
+			reg = <0x27 0x1>;
+		};
+	};
+
 	saradc: adc@ff5e0000 {
 		compatible = "rockchip,rv1126-saradc", "rockchip,rk3399-saradc";
 		reg = <0xff5e0000 0x100>;
@@ -643,8 +665,18 @@
 		rockchip,hw-tshut-temp = <120000>;
 		rockchip,hw-tshut-mode = <0>; /* tshut mode 0:CRU 1:GPIO */
 		rockchip,hw-tshut-polarity = <0>; /* tshut polarity 0:LOW 1:HIGH */
+		nvmem-cells = <&tsadc_trim_base>;
+		nvmem-cell-names = "trim_base";
 		#thermal-sensor-cells = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
 		status = "disabled";
+
+		sensor@0 {
+			reg = <0>;
+			nvmem-cells = <&cpu_tsadc_trim>;
+			nvmem-cell-names = "trim";
+		};
 	};
 
 	timer0: timer@ff660000 {
