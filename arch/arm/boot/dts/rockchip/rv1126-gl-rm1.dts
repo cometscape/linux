@@ -26,6 +26,33 @@
 		stdout-path = "serial2:1500000n8";
 	};
 
+	/*
+	 * HDMI audio: the LT6911C sends the source's audio as I2S, as bit
+	 * and frame clock master, into I2S2. The bridge has no codec driver;
+	 * a capture-only stand-in codec gives the card its codec DAI.
+	 */
+	hdmiin_codec: hdmiin-codec {
+		compatible = "linux,spdif-dir";
+		#sound-dai-cells = <0>;
+	};
+
+	hdmiin-sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "rockchip,hdmiin_sound";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,mclk-fs = <256>;
+		simple-audio-card,bitclock-master = <&hdmiin_codec_dai>;
+		simple-audio-card,frame-master = <&hdmiin_codec_dai>;
+
+		simple-audio-card,cpu {
+			sound-dai = <&i2s2>;
+		};
+
+		hdmiin_codec_dai: simple-audio-card,codec {
+			sound-dai = <&hdmiin_codec>;
+		};
+	};
+
 	vcc3v3_sys: regulator-vcc3v3-sys {
 		compatible = "regulator-fixed";
 		regulator-name = "vcc3v3_sys";
@@ -178,6 +205,14 @@
 			};
 		};
 	};
+};
+
+/* HDMI audio from the LT6911C; MCLK muxed for the GRF's I2S2 M1 route */
+&i2s2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s2m1_sclk &i2s2m1_lrck &i2s2m1_sdi &i2s2m1_sdo
+		     &i2s2m1_mclk>;
+	status = "okay";
 };
 
 &mipi_csi2_hw {
