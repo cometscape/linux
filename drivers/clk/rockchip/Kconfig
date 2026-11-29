@@ -37,6 +37,15 @@ config CLK_RV1126B
 	help
 	  Build the driver for RV1126B Clock Driver.
 
+config CLK_RV1126B_PVTPLL
+	bool "Rockchip RV1126B CPU PVTPLL clock support"
+	depends on CLK_RV1126B
+	default CLK_RV1126B
+	help
+	  Build the driver for the RV1126B CPU core PVTPLL, a ring oscillator
+	  that the CRU can select as the CPU clock. It lets cpufreq run the
+	  CPU at rates above those the general PLL can provide.
+
 config CLK_RK3036
 	bool "Rockchip RK3036 clock controller support"
 	depends on ARM || COMPILE_TEST
