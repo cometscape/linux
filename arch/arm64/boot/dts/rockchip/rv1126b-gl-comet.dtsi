@@ -5,11 +5,84 @@
  * Copyright (c) 2025 Rockchip Electronics Co., Ltd.
  */
 
+#include <dt-bindings/pwm/pwm.h>
 #include "rv1126b.dtsi"
 
 / {
 	chosen {
 		stdout-path = "serial0:1500000n8";
+	};
+
+	/*
+	 * CPU DVFS at the vendor's slowest-bin (L0) voltages, raised to its
+	 * 950 mV floor: without the vendor's binning, the worst case. 594 MHz
+	 * comes from GPLL, the rest from the core PVTPLL, whose ring the
+	 * driver keeps at or below the nominal rate.
+	 */
+	cpu_opp_table: opp-table-cpu {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-594000000 {
+			opp-hz = /bits/ 64 <594000000>;
+			opp-microvolt = <950000 950000 1150000>;
+			clock-latency-ns = <40000>;
+			opp-suspend;
+		};
+
+		opp-816000000 {
+			opp-hz = /bits/ 64 <816000000>;
+			opp-microvolt = <950000 950000 1150000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-1008000000 {
+			opp-hz = /bits/ 64 <1008000000>;
+			opp-microvolt = <950000 950000 1150000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-1200000000 {
+			opp-hz = /bits/ 64 <1200000000>;
+			opp-microvolt = <950000 950000 1150000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-1296000000 {
+			opp-hz = /bits/ 64 <1296000000>;
+			opp-microvolt = <1000000 1000000 1150000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-1416000000 {
+			opp-hz = /bits/ 64 <1416000000>;
+			opp-microvolt = <1025000 1025000 1150000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-1512000000 {
+			opp-hz = /bits/ 64 <1512000000>;
+			opp-microvolt = <1050000 1050000 1150000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-1608000000 {
+			opp-hz = /bits/ 64 <1608000000>;
+			opp-microvolt = <1100000 1100000 1150000>;
+			clock-latency-ns = <40000>;
+		};
+	};
+
+	/* CPU supply: PWM0 channel 0, inverted, as in GL's device tree */
+	vdd_arm: regulator-vdd-arm {
+		compatible = "pwm-regulator";
+		pwms = <&pwm0_8ch_0 0 5000 PWM_POLARITY_INVERTED>;
+		regulator-name = "vdd_arm";
+		regulator-min-microvolt = <800000>;
+		regulator-max-microvolt = <1150000>;
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-settling-time-up-us = <250>;
 	};
 
 	/* 1 GiB of RAM; U-Boot fills in the exact size. */
@@ -28,6 +101,26 @@
 		regulator-min-microvolt = <5000000>;
 		regulator-max-microvolt = <5000000>;
 	};
+};
+
+&cpu0 {
+	cpu-supply = <&vdd_arm>;
+	operating-points-v2 = <&cpu_opp_table>;
+};
+
+&cpu1 {
+	cpu-supply = <&vdd_arm>;
+	operating-points-v2 = <&cpu_opp_table>;
+};
+
+&cpu2 {
+	cpu-supply = <&vdd_arm>;
+	operating-points-v2 = <&cpu_opp_table>;
+};
+
+&cpu3 {
+	cpu-supply = <&vdd_arm>;
+	operating-points-v2 = <&cpu_opp_table>;
 };
 
 &emmc {
@@ -92,6 +185,10 @@
 };
 
 &uart0 {
+	status = "okay";
+};
+
+&pwm0_8ch_0 {
 	status = "okay";
 };
 
