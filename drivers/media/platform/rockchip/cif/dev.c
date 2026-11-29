@@ -2211,6 +2211,15 @@ static int subdev_notifier_complete(struct v4l2_async_notifier *notifier)
 
 	v4l2_dev = &dev->v4l2_dev;
 
+	/*
+	 * This also runs again when a sensor further down the pipeline
+	 * (behind the CSI-2 host and D-PHY) is unbound and rebound. The
+	 * cached terminal sensor then points at the old, freed subdev, and
+	 * setting the default format below would call into it. Drop it so
+	 * it is looked up again from the media graph.
+	 */
+	dev->terminal_sensor.sd = NULL;
+
 	for (index = 0; index < dev->num_sensors; index++) {
 		sensor = &dev->sensors[index];
 
