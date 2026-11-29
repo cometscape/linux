@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/clock/rockchip,rv1126b-core-pvtpll.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Rockchip RV1126B CPU core PVTPLL
+
+maintainers:
+  - Heiko Stuebner <heiko@sntech.de>
+
+description:
+  The core PVTPLL is a ring oscillator in the CPU voltage domain. Its output
+  can be selected by the CRU as the CPU clock (ARMCLK). The ring length sets
+  the output frequency, which also depends on the supply voltage, the
+  temperature and the silicon.
+
+properties:
+  compatible:
+    const: rockchip,rv1126b-core-pvtpll
+
+  reg:
+    maxItems: 1
+
+  "#clock-cells":
+    const: 0
+
+  clock-output-names:
+    const: clk_core_pvtpll
+
+required:
+  - compatible
+  - reg
+  - "#clock-cells"
+
+additionalProperties: false
+
+examples:
+  - |
+    clock-controller@20480000 {
+        compatible = "rockchip,rv1126b-core-pvtpll";
+        reg = <0x20480000 0x100>;
+        #clock-cells = <0>;
+        clock-output-names = "clk_core_pvtpll";
+    };
