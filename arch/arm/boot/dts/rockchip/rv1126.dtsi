@@ -10,6 +10,7 @@
 #include <dt-bindings/pinctrl/rockchip.h>
 #include <dt-bindings/power/rockchip,rv1126-power.h>
 #include <dt-bindings/soc/rockchip,boot-mode.h>
+#include <dt-bindings/thermal/thermal.h>
 
 / {
 	#address-cells = <1>;
@@ -41,6 +42,7 @@
 			reg = <0xf00>;
 			enable-method = "psci";
 			clocks = <&cru ARMCLK>;
+			#cooling-cells = <2>;
 		};
 
 		cpu1: cpu@f01 {
@@ -49,6 +51,7 @@
 			reg = <0xf01>;
 			enable-method = "psci";
 			clocks = <&cru ARMCLK>;
+			#cooling-cells = <2>;
 		};
 
 		cpu2: cpu@f02 {
@@ -57,6 +60,7 @@
 			reg = <0xf02>;
 			enable-method = "psci";
 			clocks = <&cru ARMCLK>;
+			#cooling-cells = <2>;
 		};
 
 		cpu3: cpu@f03 {
@@ -65,6 +69,7 @@
 			reg = <0xf03>;
 			enable-method = "psci";
 			clocks = <&cru ARMCLK>;
+			#cooling-cells = <2>;
 		};
 	};
 
@@ -89,10 +94,31 @@
 			thermal-sensors = <&tsadc 0>;
 
 			trips {
+				cpu_alert: cpu-alert {
+					temperature = <75000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_target: cpu-target {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
 				cpu_crit: cpu-crit {
 					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_target>;
+					/* one cpufreq policy covers all the cores */
+					cooling-device =
+						<&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
