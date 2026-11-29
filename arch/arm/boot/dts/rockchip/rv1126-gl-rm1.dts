@@ -27,6 +27,34 @@
 	};
 
 	/*
+	 * Frequency-only DVFS. GL's device tree drives vdd_arm with PWM0 on
+	 * GPIO0_B6, but on this board that pin switches the USB host port's
+	 * VBUS, and whether it also sets vdd_arm is unconfirmed. Without a
+	 * known CPU supply, stay at or below 816 MHz, which the board has run
+	 * at from boot (U-Boot's rate) under all loads.
+	 */
+	cpu_opp_table: opp-table-cpu {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-408000000 {
+			opp-hz = /bits/ 64 <408000000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-600000000 {
+			opp-hz = /bits/ 64 <600000000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-816000000 {
+			opp-hz = /bits/ 64 <816000000>;
+			clock-latency-ns = <40000>;
+			opp-suspend;
+		};
+	};
+
+	/*
 	 * HDMI audio: the LT6911C sends the source's audio as I2S, as bit
 	 * and frame clock master, into I2S2. The bridge has no codec driver;
 	 * a capture-only stand-in codec gives the card its codec DAI.
@@ -121,6 +149,22 @@
 			pmsg-size = <0x40000>;
 		};
 	};
+};
+
+&cpu0 {
+	operating-points-v2 = <&cpu_opp_table>;
+};
+
+&cpu1 {
+	operating-points-v2 = <&cpu_opp_table>;
+};
+
+&cpu2 {
+	operating-points-v2 = <&cpu_opp_table>;
+};
+
+&cpu3 {
+	operating-points-v2 = <&cpu_opp_table>;
 };
 
 &emmc {
