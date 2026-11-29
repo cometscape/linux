@@ -7277,6 +7277,15 @@ void rkcif_do_soft_reset(struct rkcif_device *dev)
 	int tmp_csi_host_idx = 0;
 	int i = 0;
 
+	/*
+	 * The reset path depends on the sensor's bus. Runtime resume can
+	 * come before any sensor is connected (registering the media
+	 * device resumes this device during probe, e.g. on a module
+	 * reload), and with no sensor there is nothing to reset.
+	 */
+	if (!dev->active_sensor)
+		return;
+
 	if (dev->active_sensor->mbus.type == V4L2_MBUS_CSI2_DPHY ||
 	    dev->active_sensor->mbus.type == V4L2_MBUS_CSI2_CPHY ||
 	    dev->active_sensor->mbus.type == V4L2_MBUS_CCP2) {
