@@ -924,9 +924,21 @@ rockchip_csi2_dphy_notifier_unbind(struct v4l2_async_notifier *notifier,
 						  struct csi2_dphy,
 						  notifier);
 	struct csi2_sensor *sensor = sd_to_sensor(dphy, sd);
+	unsigned int idx;
 
-	if (sensor)
-		sensor->sd = NULL;
+	if (!sensor)
+		return;
+
+	/*
+	 * Drop the sensor's slot. Only clearing its sd left num_sensors
+	 * counting it, so a rebound sensor took a second slot and its link
+	 * was created disabled: no remote sensor, no capture. The media
+	 * core removes the old link with the sensor's entity.
+	 */
+	idx = sensor - dphy->sensors;
+	memmove(&dphy->sensors[idx], &dphy->sensors[idx + 1],
+		(dphy->num_sensors - idx - 1) * sizeof(*sensor));
+	dphy->num_sensors--;
 }
 
 static const struct

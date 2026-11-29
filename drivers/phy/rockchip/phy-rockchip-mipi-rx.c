@@ -849,9 +849,21 @@ rockchip_mipidphy_notifier_unbind(struct v4l2_async_notifier *notifier,
 						  struct mipidphy_priv,
 						  notifier);
 	struct mipidphy_sensor *sensor = sd_to_sensor(priv, sd);
+	unsigned int idx;
 
-	if (sensor)
-		sensor->sd = NULL;
+	if (!sensor)
+		return;
+
+	/*
+	 * Drop the sensor's slot. Only clearing its sd left num_sensors
+	 * counting it, so a rebound sensor took a second slot and its link
+	 * was created disabled: no remote sensor, no capture. The media
+	 * core removes the old link with the sensor's entity.
+	 */
+	idx = sensor - priv->sensors;
+	memmove(&priv->sensors[idx], &priv->sensors[idx + 1],
+		(priv->num_sensors - idx - 1) * sizeof(*sensor));
+	priv->num_sensors--;
 }
 
 static const struct
