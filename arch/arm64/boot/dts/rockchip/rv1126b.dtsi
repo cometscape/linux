@@ -10,6 +10,7 @@
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/pinctrl/rockchip.h>
+#include <dt-bindings/thermal/thermal.h>
 
 / {
 	compatible = "rockchip,rv1126b";
@@ -41,6 +42,7 @@
 			reg = <0x0>;
 			enable-method = "psci";
 			clocks = <&cru ARMCLK>;
+			#cooling-cells = <2>;
 		};
 
 		cpu1: cpu@1 {
@@ -49,6 +51,7 @@
 			reg = <0x1>;
 			enable-method = "psci";
 			clocks = <&cru ARMCLK>;
+			#cooling-cells = <2>;
 		};
 
 		cpu2: cpu@2 {
@@ -57,6 +60,7 @@
 			reg = <0x2>;
 			enable-method = "psci";
 			clocks = <&cru ARMCLK>;
+			#cooling-cells = <2>;
 		};
 
 		cpu3: cpu@3 {
@@ -65,6 +69,7 @@
 			reg = <0x3>;
 			enable-method = "psci";
 			clocks = <&cru ARMCLK>;
+			#cooling-cells = <2>;
 		};
 	};
 
@@ -89,10 +94,31 @@
 			thermal-sensors = <&tsadc 0>;
 
 			trips {
+				cpu_alert: cpu-alert {
+					temperature = <75000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_target: cpu-target {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
 				cpu_crit: cpu-crit {
 					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_target>;
+					/* one cpufreq policy covers all the cores */
+					cooling-device =
+						<&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -128,6 +154,18 @@
 	ioc_grf: syscon@201a0000 {
 		compatible = "rockchip,rv1126b-ioc-grf", "syscon", "simple-mfd";
 		reg = <0x201a0000 0x50000>;
+	};
+
+	/*
+	 * The CPU's ring-oscillator clock, one of ARMCLK's two parents. No
+	 * clocks or resets: it is in the always-on CPU domain, and resetting
+	 * it would stop the clock the CPU runs on.
+	 */
+	pvtpll_core: clock-controller@20480000 {
+		compatible = "rockchip,rv1126b-core-pvtpll";
+		reg = <0x20480000 0x100>;
+		#clock-cells = <0>;
+		clock-output-names = "clk_core_pvtpll";
 	};
 
 	uart0: serial@20810000 {
@@ -166,6 +204,32 @@
 		rockchip,hw-tshut-mode = <0>; /* tshut mode 0:CRU 1:GPIO */
 		rockchip,hw-tshut-polarity = <0>; /* tshut polarity 0:LOW 1:HIGH */
 		#thermal-sensor-cells = <1>;
+		status = "disabled";
+	};
+
+	pwm0_8ch_0: pwm@20e00000 {
+		compatible = "rockchip,rv1126b-pwm", "rockchip,rk3576-pwm";
+		reg = <0x20e00000 0x1000>;
+		interrupts = <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru CLK_PWM0>, <&cru PCLK_PWM0>,
+			 <&cru CLK_OSC_PWM0>, <&cru CLK_RC_PWM0>;
+		clock-names = "pwm", "pclk", "osc", "rc";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm0m0_ch0_pins>;
+		#pwm-cells = <3>;
+		status = "disabled";
+	};
+
+	pwm0_8ch_1: pwm@20e10000 {
+		compatible = "rockchip,rv1126b-pwm", "rockchip,rk3576-pwm";
+		reg = <0x20e10000 0x1000>;
+		interrupts = <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru CLK_PWM0>, <&cru PCLK_PWM0>,
+			 <&cru CLK_OSC_PWM0>, <&cru CLK_RC_PWM0>;
+		clock-names = "pwm", "pclk", "osc", "rc";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm0m0_ch1_pins>;
+		#pwm-cells = <3>;
 		status = "disabled";
 	};
 
@@ -451,6 +515,22 @@
 				rockchip,pins =
 					/* eth_clk_25m_out_m1 */
 					<5 RK_PC1 2 &pcfg_pull_none>;
+			};
+		};
+
+		pwm0 {
+			/omit-if-no-ref/
+			pwm0m0_ch0_pins: pwm0m0-ch0-pins {
+				rockchip,pins =
+					/* pwm0m0_ch0 */
+					<0 RK_PC4 2 &pcfg_pull_none>;
+			};
+
+			/omit-if-no-ref/
+			pwm0m0_ch1_pins: pwm0m0-ch1-pins {
+				rockchip,pins =
+					/* pwm0m0_ch1 */
+					<0 RK_PC5 2 &pcfg_pull_none>;
 			};
 		};
 
