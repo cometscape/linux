@@ -51,6 +51,7 @@ struct rockchip_domain_info {
 	int ack_mask;
 	bool active_wakeup;
 	bool need_regulator;
+	bool always_on;
 	int pwr_w_mask;
 	int req_w_mask;
 	int clk_ungate_mask;
@@ -224,6 +225,22 @@ struct rockchip_pmu {
 
 #define DOMAIN_RV1126B(name, pwr, req, wakeup)			\
 	DOMAIN_M_G(name, pwr, pwr, req, req, req, req, wakeup, true)
+
+/* a domain that is powered on at probe and never powered off */
+#define DOMAIN_RV1126B_ALWAYS_ON(_name, pwr, req, wakeup)	\
+{							\
+	.name = _name,					\
+	.pwr_w_mask = (pwr) << 16,			\
+	.pwr_mask = (pwr),				\
+	.status_mask = (pwr),				\
+	.req_w_mask = (req) << 16,			\
+	.req_mask = (req),				\
+	.idle_mask = (req),				\
+	.ack_mask = (req),				\
+	.clk_ungate_mask = (req),			\
+	.active_wakeup = wakeup,			\
+	.always_on = true,				\
+}
 
 #define DOMAIN_RK3288(name, pwr, status, req, wakeup)		\
 	DOMAIN(name, pwr, status, req, req, (req) << 16, wakeup)
@@ -939,6 +956,15 @@ static int rockchip_pm_add_one_domain(struct rockchip_pmu *pmu,
 	pd->off_at_probe = pd->info->need_regulator ||
 			   (parent && parent->off_at_probe);
 
+	if (pd->info->always_on) {
+		error = rockchip_pd_power(pd, true);
+		if (error) {
+			dev_err(pmu->dev, "failed to power on always-on domain %s\n",
+				pd->genpd.name);
+			goto err_unprepare_clocks;
+		}
+	}
+
 	pd->genpd.power_off = rockchip_pd_power_off;
 	pd->genpd.power_on = rockchip_pd_power_on;
 	pd->genpd.attach_dev = rockchip_pd_attach_dev;
@@ -946,6 +972,8 @@ static int rockchip_pm_add_one_domain(struct rockchip_pmu *pmu,
 	pd->genpd.flags = GENPD_FLAG_PM_CLK | GENPD_FLAG_NO_STAY_ON;
 	if (pd_info->active_wakeup)
 		pd->genpd.flags |= GENPD_FLAG_ACTIVE_WAKEUP;
+	if (pd_info->always_on)
+		pd->genpd.flags |= GENPD_FLAG_ALWAYS_ON;
 	pm_genpd_init(&pd->genpd, NULL,
 		      pd->off_at_probe || !rockchip_pmu_domain_is_on(pd) ||
 		      (pd->info->mem_status_mask && !rockchip_pmu_domain_is_mem_on(pd)));
@@ -1259,7 +1287,12 @@ static const struct rockchip_domain_info rv1126_pm_domains[] = {
 static const struct rockchip_domain_info rv1126b_pm_domains[] = {
 					      /* name     pwr     req      wakeup */
 	[RV1126B_PD_NPU]	= DOMAIN_RV1126B("npu",   BIT(0), BIT(8),  false),
-	[RV1126B_PD_VDO]	= DOMAIN_RV1126B("vdo",   BIT(1), BIT(9),  false),
+	/*
+	 * Clock gates in the VDO sub-CRU sit inside the domain: reading
+	 * them while it is off stalls the bus (clk_summary hangs). The
+	 * vendor keeps it always on too.
+	 */
+	[RV1126B_PD_VDO]	= DOMAIN_RV1126B_ALWAYS_ON("vdo", BIT(1), BIT(9), false),
 	[RV1126B_PD_AIISP]	= DOMAIN_RV1126B("aiisp", BIT(2), BIT(10), false),
 };
 
