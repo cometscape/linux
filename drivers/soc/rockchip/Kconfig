@@ -22,6 +22,14 @@ config ROCKCHIP_IODOMAIN
 	  necessary for the io domain setting of the SoC to match the
 	  voltage supplied by the regulators.
 
+config GL_COMET_MODEM
+	tristate "GL.iNet Comet RM10RC modem power sequencing"
+	depends on OF && GPIOLIB
+	help
+	  Powers the cellular modem of the GL.iNet Comet RM10RC at boot and
+	  provides GL.iNet's /sys/class/modem/modem_timing control, which
+	  GL's GUI reads.
+
 config ROCKCHIP_DTPM
 	tristate "Rockchip DTPM hierarchy"
 	depends on DTPM && m
