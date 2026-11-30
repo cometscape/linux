@@ -20,8 +20,11 @@ allOf:
 
 properties:
   compatible:
-    items:
+    oneOf:
       - const: rockchip,rk3576-pwm
+      - items:
+          - const: rockchip,rv1126b-pwm
+          - const: rockchip,rk3576-pwm
 
   reg:
     maxItems: 1
