@@ -22,6 +22,7 @@
 		ethernet0 = &gmac;
 		i2c1 = &i2c1;
 		i2c3 = &i2c3;
+		i2c5 = &i2c5;
 		gpio0 = &gpio0;
 		gpio1 = &gpio1;
 		gpio2 = &gpio2;
@@ -73,6 +74,12 @@
 			clocks = <&cru ARMCLK>;
 			#cooling-cells = <2>;
 		};
+	};
+
+	display_subsystem: display-subsystem {
+		compatible = "rockchip,display-subsystem";
+		ports = <&vop_out>;
+		status = "disabled";
 	};
 
 	pmu-a53 {
@@ -263,6 +270,19 @@
 		clock-names = "pwm", "pclk", "osc", "rc";
 		pinctrl-names = "default";
 		pinctrl-0 = <&pwm0m0_ch1_pins>;
+		#pwm-cells = <3>;
+		status = "disabled";
+	};
+
+	pwm1_4ch_1: pwm@20710000 {
+		compatible = "rockchip,rv1126b-pwm", "rockchip,rk3576-pwm";
+		reg = <0x20710000 0x1000>;
+		interrupts = <GIC_SPI 221 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru CLK_PWM1>, <&cru PCLK_PWM1>,
+			 <&cru CLK_OSC_PWM1>, <&cru CLK_RC_PWM1>;
+		clock-names = "pwm", "pclk", "osc", "rc";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm1m1_ch1_pins>;
 		#pwm-cells = <3>;
 		status = "disabled";
 	};
@@ -568,6 +588,15 @@
 			};
 		};
 
+		pwm1 {
+			/omit-if-no-ref/
+			pwm1m1_ch1_pins: pwm1m1-ch1-pins {
+				rockchip,pins =
+					/* pwm1m1_ch1 */
+					<5 RK_PD2 7 &pcfg_pull_none>;
+			};
+		};
+
 		uart0 {
 			uart0m0_xfer: uart0m0-xfer {
 				rockchip,pins =
@@ -606,6 +635,17 @@
 					<4 RK_PA4 6 &pcfg_pull_none_smt>,
 					/* i2c3_sda_m1 */
 					<4 RK_PA5 6 &pcfg_pull_none_smt>;
+			};
+		};
+
+		i2c5 {
+			/omit-if-no-ref/
+			i2c5m3_pins: i2c5m3-pins {
+				rockchip,pins =
+					/* i2c5_scl_m3 */
+					<6 RK_PA4 7 &pcfg_pull_none_smt>,
+					/* i2c5_sda_m3 */
+					<6 RK_PA5 7 &pcfg_pull_none_smt>;
 			};
 		};
 
@@ -650,6 +690,19 @@
 		clock-names = "i2c", "pclk";
 		pinctrl-names = "default";
 		pinctrl-0 = <&i2c3m1_pins>;
+		status = "disabled";
+	};
+
+	i2c5: i2c@21140000 {
+		compatible = "rockchip,rv1126b-i2c", "rockchip,rk3399-i2c";
+		reg = <0x21140000 0x1000>;
+		interrupts = <GIC_SPI 53 IRQ_TYPE_LEVEL_HIGH>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		clocks = <&cru CLK_I2C5>, <&cru PCLK_I2C5>;
+		clock-names = "i2c", "pclk";
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c5m3_pins>;
 		status = "disabled";
 	};
 
@@ -853,5 +906,77 @@
 		compatible = "rockchip,rkcif-mipi-lvds";
 		rockchip,hw = <&rkcif>;
 		status = "disabled";
+	};
+
+	dsi_dphy: phy@22110000 {
+		compatible = "rockchip,rv1126b-dsi-dphy", "rockchip,rv1126-dsi-dphy";
+		reg = <0x22110000 0x500>;
+		clocks = <&xin24m>, <&cru PCLK_DSIPHY>;
+		clock-names = "ref", "pclk";
+		power-domains = <&power RV1126B_PD_VDO>;
+		resets = <&cru SRST_P_DSIPHY>;
+		reset-names = "apb";
+		#phy-cells = <0>;
+		status = "disabled";
+	};
+
+	dsi: dsi@22120000 {
+		compatible = "rockchip,rv1126b-mipi-dsi", "snps,dw-mipi-dsi";
+		reg = <0x22120000 0x500>;
+		interrupts = <GIC_SPI 167 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru PCLK_MIPI_DSI>;
+		clock-names = "pclk";
+		resets = <&cru SRST_P_MIPI_DSI>;
+		reset-names = "apb";
+		phys = <&dsi_dphy>;
+		phy-names = "dphy";
+		power-domains = <&power RV1126B_PD_VDO>;
+		rockchip,grf = <&grf>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			dsi_in: port@0 {
+				reg = <0>;
+
+				dsi_in_vop: endpoint {
+					remote-endpoint = <&vop_out_dsi>;
+				};
+			};
+
+			dsi_out: port@1 {
+				reg = <1>;
+			};
+		};
+	};
+
+	vop: vop@22150000 {
+		compatible = "rockchip,rv1126b-vop", "rockchip,rv1126-vop";
+		reg = <0x22150000 0x300>, <0x22150a00 0x400>;
+		interrupts = <GIC_SPI 139 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru ACLK_VOP>, <&cru DCLK_VOP>, <&cru HCLK_VOP>;
+		clock-names = "aclk_vop", "dclk_vop", "hclk_vop";
+		resets = <&cru SRST_A_VOP>, <&cru SRST_H_VOP>, <&cru SRST_D_VOP>;
+		reset-names = "axi", "ahb", "dclk";
+		power-domains = <&power RV1126B_PD_VDO>;
+		/*
+		 * No IOMMU: mainline's rockchip-iommu does not match the VOP's
+		 * "rockchip,iommu-v2", so its buffers come from CMA.
+		 */
+		status = "disabled";
+
+		vop_out: port {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			vop_out_dsi: endpoint@1 {
+				reg = <1>;
+				remote-endpoint = <&dsi_in_vop>;
+			};
+		};
 	};
 };
