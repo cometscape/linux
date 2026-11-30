@@ -62,6 +62,7 @@ static const struct rkvenc_variant rkvenc_variant_rk3568 = {
 
 static const struct rkvenc_variant rkvenc_variant_rv1126b = {
 	.yuv422_packed = true,
+	.h264_only = true,
 	.ops = &rkvenc_vepu511a_hw_ops,
 };
 

@@ -132,6 +132,7 @@ struct rkvenc_dvfs {
 struct rkvenc_variant {
 	bool vepu540;
 	bool yuv422_packed;	/* takes YUYV/UYVY/YVYU/VYUY sources */
+	bool h264_only;		/* the backend has no HEVC support */
 	const struct rkvenc_hw_ops *ops;
 };
 

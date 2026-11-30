@@ -74,6 +74,22 @@ rkvenc_find_fmt(const struct rkvenc_fmt *fmts, unsigned int n, u32 fourcc)
 	return NULL;
 }
 
+static bool rkvenc_cap_fmt_supported(const struct rkvenc_dev *dev,
+				     const struct rkvenc_fmt *fmt)
+{
+	return fmt->fourcc == V4L2_PIX_FMT_H264 || !dev->variant->h264_only;
+}
+
+static const struct rkvenc_fmt *
+rkvenc_find_cap_fmt(const struct rkvenc_dev *dev, u32 fourcc)
+{
+	const struct rkvenc_fmt *fmt;
+
+	fmt = rkvenc_find_fmt(rkvenc_capture_fmts,
+			      ARRAY_SIZE(rkvenc_capture_fmts), fourcc);
+	return fmt && rkvenc_cap_fmt_supported(dev, fmt) ? fmt : NULL;
+}
+
 static bool rkvenc_out_fmt_supported(const struct rkvenc_dev *dev,
 				     const struct rkvenc_fmt *fmt)
 {
@@ -296,9 +312,7 @@ static int rkvenc_queue_setup(struct vb2_queue *vq, unsigned int *num_buffers,
 		return 0;
 	}
 
-	fmt = rkvenc_find_fmt(rkvenc_capture_fmts,
-			      ARRAY_SIZE(rkvenc_capture_fmts),
-			      ctx->coded_fourcc);
+	fmt = rkvenc_find_cap_fmt(ctx->dev, ctx->coded_fourcc);
 	if (!fmt)
 		return -EINVAL;
 	size = rkvenc_capture_size(ctx);
@@ -840,11 +854,17 @@ static int rkvenc_enum_fmt(struct file *file, void *priv,
 	unsigned int i, idx = 0;
 
 	if (capture) {
-		if (f->index >= ARRAY_SIZE(rkvenc_capture_fmts))
-			return -EINVAL;
-		f->pixelformat = rkvenc_capture_fmts[f->index].fourcc;
-		f->flags = 0;
-		return 0;
+		for (i = 0; i < ARRAY_SIZE(rkvenc_capture_fmts); i++) {
+			if (!rkvenc_cap_fmt_supported(ctx->dev,
+						      &rkvenc_capture_fmts[i]))
+				continue;
+			if (idx++ == f->index) {
+				f->pixelformat = rkvenc_capture_fmts[i].fourcc;
+				f->flags = 0;
+				return 0;
+			}
+		}
+		return -EINVAL;
 	}
 
 	for (i = 0; i < ARRAY_SIZE(rkvenc_output_fmts); i++) {
@@ -910,9 +930,7 @@ static void rkvenc_try_fmt_vid_cap(struct rkvenc_ctx *ctx, struct v4l2_format *f
 	struct v4l2_pix_format_mplane *pix = &f->fmt.pix_mp;
 	const struct rkvenc_fmt *fmt;
 
-	fmt = rkvenc_find_fmt(rkvenc_capture_fmts,
-			      ARRAY_SIZE(rkvenc_capture_fmts),
-			      pix->pixelformat);
+	fmt = rkvenc_find_cap_fmt(ctx->dev, pix->pixelformat);
 	if (!fmt) {
 		fmt = &rkvenc_capture_fmts[0];
 		pix->pixelformat = fmt->fourcc;
