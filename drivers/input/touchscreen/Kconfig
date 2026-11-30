@@ -1238,6 +1238,17 @@ config TOUCHSCREEN_SIS_I2C
 	  To compile this driver as a module, choose M here: the
 	  module will be called sis_i2c.
 
+config TOUCHSCREEN_AXS152XX
+	tristate "AiXieSheng AXS152xx touchscreen"
+	depends on I2C && GPIOLIB
+	help
+	  Say Y here for the AiXieSheng AXS15205 touch controller of the
+	  GL.iNet Comet RM10RC and RM4PE. This is the vendor driver from
+	  GL.iNet's kernel.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called axs152xx_ts.
+
 config TOUCHSCREEN_SPD2010
 	tristate "Solomon SPD2010 touchscreen"
 	depends on I2C && GPIOLIB
