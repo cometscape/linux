@@ -974,6 +974,15 @@ config DRM_PANEL_SITRONIX_ST7789V
 	  Say Y here if you want to enable support for the Sitronix
 	  ST7789V controller for 240x320 LCD panels
 
+config DRM_PANEL_GLINET_RM10RC
+	tristate "GL.iNet Comet RM10RC/RM4PE DSI panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here to enable support for the 172x640 MIPI DSI panel of the
+	  GL.iNet Comet RM10RC and RM4PE (one lane, video mode).
+
 config DRM_PANEL_SOLOMON_SPD2010
 	tristate "Solomon SPD2010 DSI panel"
 	depends on OF
