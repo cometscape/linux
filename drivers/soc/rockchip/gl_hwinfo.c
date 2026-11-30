@@ -18,7 +18,8 @@
  * Deliberately omits the GL-cloud identity (device_cert / device_key /
  * device_token / device_ddns).
  *
- * model/usb_pid follow the board's DT compatible (glinet,rm1 / glinet,rm1pe);
+ * model/usb_pid follow the board's DT compatible (glinet,rm1, glinet,rm1pe,
+ * glinet,rm10);
  * they can still be overridden on the kernel cmdline, e.g.
  *   gl_hwinfo.model=rm1 gl_hwinfo.usb_pid=1
  */
@@ -42,11 +43,12 @@ MODULE_PARM_DESC(model, "device model string (default: from the DT compatible)")
 
 static char *usb_pid;
 module_param(usb_pid, charp, 0444);
-MODULE_PARM_DESC(usb_pid, "USB-OTG product id string (rm1=1, rm1pe=2; default: from the DT compatible)");
+MODULE_PARM_DESC(usb_pid, "USB-OTG product id string (rm1=1, rm1pe=2, rm10=3; default: from the DT compatible)");
 
 static const struct {
 	const char *compatible, *model, *usb_pid;
 } gl_boards[] = {
+	{ "glinet,rm10", "rm10", "3" },
 	{ "glinet,rm1pe", "rm1pe", "2" },
 	{ "glinet,rm1", "rm1", "1" },
 };
