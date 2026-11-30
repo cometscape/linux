@@ -21,6 +21,7 @@
 	aliases {
 		ethernet0 = &gmac;
 		i2c1 = &i2c1;
+		i2c3 = &i2c3;
 		gpio0 = &gpio0;
 		gpio1 = &gpio1;
 		gpio2 = &gpio2;
@@ -597,6 +598,17 @@
 			};
 		};
 
+		i2c3 {
+			/omit-if-no-ref/
+			i2c3m1_pins: i2c3m1-pins {
+				rockchip,pins =
+					/* i2c3_scl_m1 */
+					<4 RK_PA4 6 &pcfg_pull_none_smt>,
+					/* i2c3_sda_m1 */
+					<4 RK_PA5 6 &pcfg_pull_none_smt>;
+			};
+		};
+
 		pcfg_pull_up: pcfg-pull-up {
 			bias-pull-up;
 		};
@@ -625,6 +637,19 @@
 		#size-cells = <0>;
 		clocks = <&cru CLK_I2C1>, <&cru PCLK_I2C1>;
 		clock-names = "i2c", "pclk";
+		status = "disabled";
+	};
+
+	i2c3: i2c@21120000 {
+		compatible = "rockchip,rv1126b-i2c", "rockchip,rk3399-i2c";
+		reg = <0x21120000 0x1000>;
+		interrupts = <GIC_SPI 51 IRQ_TYPE_LEVEL_HIGH>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		clocks = <&cru CLK_I2C3>, <&cru PCLK_I2C3>;
+		clock-names = "i2c", "pclk";
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c3m1_pins>;
 		status = "disabled";
 	};
 
