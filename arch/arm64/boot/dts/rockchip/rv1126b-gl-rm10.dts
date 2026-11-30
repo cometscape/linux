@@ -35,3 +35,26 @@
 		regulator-always-on;
 	};
 };
+
+/*
+ * The HDMI input goes through the LT86102SXE to the LT6911C. GL's
+ * userspace (lt86102sxe_setup) configures the splitter over i2c-dev, on
+ * i2c3, and its driver owns the input's hotplug line, so the LT6911C
+ * does not take it here.
+ */
+&i2c3 {
+	clock-frequency = <100000>;
+	status = "okay";
+
+	lt86102sxe@38 {
+		compatible = "lontium,lt86102sxe";
+		reg = <0x38>;
+		vcc18-supply = <&vcc1v8_lt86102>;
+		vcc33-supply = <&vcc3v3_lt86102>;
+		hotplug-gpios = <&gpio4 RK_PA6 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&lt6911 {
+	/delete-property/ hotplug-gpios;
+};
