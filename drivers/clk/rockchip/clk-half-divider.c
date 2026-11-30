@@ -162,6 +162,7 @@ struct clk *rockchip_clk_register_halfdiv(const char *name,
 					  u8 num_parents, void __iomem *base,
 					  int muxdiv_offset, u8 mux_shift,
 					  u8 mux_width, u8 mux_flags,
+					  int div_offset,
 					  u8 div_shift, u8 div_width,
 					  u8 div_flags, int gate_offset,
 					  u8 gate_shift, u8 gate_flags,
@@ -207,7 +208,8 @@ struct clk *rockchip_clk_register_halfdiv(const char *name,
 			goto err_div;
 
 		div->flags = div_flags;
-		div->reg = base + muxdiv_offset;
+		/* The divider can sit in a register of its own. */
+		div->reg = base + (div_offset > 0 ? div_offset : muxdiv_offset);
 		div->shift = div_shift;
 		div->width = div_width;
 		div->lock = lock;
