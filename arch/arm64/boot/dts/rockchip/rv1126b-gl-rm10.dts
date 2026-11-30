@@ -77,6 +77,11 @@
 	/delete-property/ hotplug-gpios;
 };
 
+/* The USB host port's VBUS is switched by GPIO0_C0 here, GPIO0_C7 on the RM1PE */
+&vcc5v0_u2host {
+	gpio = <&gpio0 RK_PC0 GPIO_ACTIVE_HIGH>;
+};
+
 &display_subsystem {
 	status = "okay";
 };
