@@ -1217,6 +1217,20 @@ config VIDEO_LT86102SXE
 	  HDMI splitter in front of the LT6911C on the GL.iNet Comet RM10.
 	  GL's userspace (lt86102sxe_setup) configures the chip over i2c-dev.
 
+config VIDEO_GSV1127X
+	tristate "GScoolink GSV1127X HDMI to MIPI CSI-2 bridge"
+	depends on VIDEO_DEV && I2C
+	select HDMI
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_FWNODE
+	help
+	  GL.iNet's driver for the GScoolink GSV1127X HDMI to MIPI CSI-2
+	  bridge, the capture front end of the Comet RM10RC and RM4PE.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called gsv1127x.
+
 config VIDEO_LT6911C
 	tristate "Lontium LT6911C decoder"
 	depends on VIDEO_DEV && I2C
