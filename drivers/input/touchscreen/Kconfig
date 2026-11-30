@@ -1238,6 +1238,18 @@ config TOUCHSCREEN_SIS_I2C
 	  To compile this driver as a module, choose M here: the
 	  module will be called sis_i2c.
 
+config TOUCHSCREEN_SPD2010
+	tristate "Solomon SPD2010 touchscreen"
+	depends on I2C && GPIOLIB
+	help
+	  Say Y here for the touch controller of the Solomon Systech SPD2010
+	  display and touch driver, as on the GL.iNet Comet RM10. This is the
+	  vendor driver from GL.iNet's kernel; it loads the controller's
+	  firmware into its SRAM at startup.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called spd2010_ts.
+
 config TOUCHSCREEN_ST1232
 	tristate "Sitronix ST1232 or ST1633 touchscreen controllers"
 	depends on I2C
