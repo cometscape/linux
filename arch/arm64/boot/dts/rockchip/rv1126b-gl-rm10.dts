@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * GL.iNet Comet RM10: the RM1PE board with a 180x456 MIPI DSI panel and
+ * touchscreen, an HDMI loop-through (Lontium LT86102SXE) in front of the
+ * LT6911C, and SDIO Wi-Fi/Bluetooth. Only the loop-through's supplies are
+ * described here, so that HDMI reaches the LT6911C; the panel, touch and
+ * wireless are not yet supported.
+ */
+
+/dts-v1/;
+
+#include "rv1126b-gl-comet.dtsi"
+
+/ {
+	model = "GL.iNet Comet (RM10)";
+	compatible = "glinet,rm10", "rockchip,rv1126b";
+
+	vcc1v8_lt86102: regulator-vcc1v8-lt86102 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc1v8_lt86102";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		enable-active-high;
+		gpio = <&gpio7 RK_PA4 GPIO_ACTIVE_HIGH>;
+		regulator-always-on;
+	};
+
+	vcc3v3_lt86102: regulator-vcc3v3-lt86102 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc3v3_lt86102";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		enable-active-high;
+		gpio = <&gpio7 RK_PA7 GPIO_ACTIVE_HIGH>;
+		regulator-always-on;
+	};
+};
