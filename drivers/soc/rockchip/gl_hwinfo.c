@@ -18,8 +18,8 @@
  * Deliberately omits the GL-cloud identity (device_cert / device_key /
  * device_token / device_ddns).
  *
- * model/usb_pid follow the board's DT compatible (glinet,rm1, glinet,rm1pe,
- * glinet,rm10);
+ * model/usb_pid/hdmipatch follow the board's DT compatible (glinet,rm1,
+ * glinet,rm1pe, glinet,rm10, glinet,rm10rc);
  * they can still be overridden on the kernel cmdline, e.g.
  *   gl_hwinfo.model=rm1 gl_hwinfo.usb_pid=1
  */
@@ -43,19 +43,20 @@ MODULE_PARM_DESC(model, "device model string (default: from the DT compatible)")
 
 static char *usb_pid;
 module_param(usb_pid, charp, 0444);
-MODULE_PARM_DESC(usb_pid, "USB-OTG product id string (rm1=1, rm1pe=2, rm10=3; default: from the DT compatible)");
+MODULE_PARM_DESC(usb_pid, "USB-OTG product id string (rm1=1, rm1pe=2, rm10=3, rm10rc=4; default: from the DT compatible)");
 
 static const struct {
-	const char *compatible, *model, *usb_pid;
+	const char *compatible, *model, *usb_pid, *hdmipatch;
 } gl_boards[] = {
-	{ "glinet,rm10", "rm10", "3" },
-	{ "glinet,rm1pe", "rm1pe", "2" },
-	{ "glinet,rm1", "rm1", "1" },
+	{ "glinet,rm10rc", "rm10rc", "4", "1-0058" },	/* GSV1127X */
+	{ "glinet,rm10", "rm10", "3", "1-002b" },	/* LT6911C */
+	{ "glinet,rm1pe", "rm1pe", "2", "1-002b" },
+	{ "glinet,rm1", "rm1", "1", "1-002b" },
 };
 
-static char *hdmipatch = "1-002b";
+static char *hdmipatch;
 module_param(hdmipatch, charp, 0444);
-MODULE_PARM_DESC(hdmipatch, "HDMI capture-bridge i2c path (LT6911C = 1-002b)");
+MODULE_PARM_DESC(hdmipatch, "HDMI capture-bridge i2c path (LT6911C = 1-002b, GSV1127X = 1-0058; default: from the DT compatible)");
 
 enum gl_field {
 	F_MODEL, F_MAC, F_SN, F_HDMIPATCH, F_USB_PID, F_WAN, F_FLASH,
@@ -150,9 +151,11 @@ static int __init gl_hwinfo_init(void)
 			model = (char *)gl_boards[i].model;
 		if (!usb_pid)
 			usb_pid = (char *)gl_boards[i].usb_pid;
+		if (!hdmipatch)
+			hdmipatch = (char *)gl_boards[i].hdmipatch;
 		break;
 	}
-	if (!model || !usb_pid)
+	if (!model || !usb_pid || !hdmipatch)
 		return 0;	/* not a GL board this shim knows */
 
 	gl_dir = proc_mkdir("gl-hw-info", NULL);
