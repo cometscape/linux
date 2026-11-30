@@ -765,6 +765,15 @@ static void dw_mipi_dsi_command_mode_config(struct dw_mipi_dsi *dsi)
 	dsi_write(dsi, DSI_MODE_CFG, ENABLE_CMD_MODE);
 }
 
+static void dw_mipi_dsi_cmd_mode_enable(struct dw_mipi_dsi *dsi)
+{
+	dsi_write(dsi, DSI_EDPI_CMD_SIZE, dw_mipi_is_dual_mode(dsi) ?
+		  dsi->mode.hdisplay / 2 : dsi->mode.hdisplay);
+	dsi_write(dsi, DSI_CMD_MODE_CFG,
+		  dsi_read(dsi, DSI_CMD_MODE_CFG) & ~DCS_LW_TX_LP);
+	dw_mipi_dsi_set_mode(dsi, 0);
+}
+
 static const u32 minimum_lbccs[] = {10, 5, 4, 3};
 
 static inline u32 dw_mipi_dsi_get_minimum_lbcc(struct dw_mipi_dsi *dsi)
@@ -1047,6 +1056,18 @@ static void dw_mipi_dsi_bridge_atomic_enable(struct drm_bridge *bridge,
 					     struct drm_atomic_state *state)
 {
 	struct dw_mipi_dsi *dsi = bridge_to_dsi(bridge);
+
+	if (!(dsi->mode_flags & MIPI_DSI_MODE_VIDEO)) {
+		/*
+		 * Command-mode panel: stay in command mode and let the eDPI
+		 * interface turn the incoming pixels into memory writes, one
+		 * line per packet, sent in high speed.
+		 */
+		dw_mipi_dsi_cmd_mode_enable(dsi);
+		if (dsi->slave)
+			dw_mipi_dsi_cmd_mode_enable(dsi->slave);
+		return;
+	}
 
 	/* Switch to video mode for panel-bridge enable & panel enable */
 	dw_mipi_dsi_set_mode(dsi, MIPI_DSI_MODE_VIDEO);
