@@ -379,6 +379,11 @@ properties:
           - const: glinet,rm10
           - const: rockchip,rv1126b
 
+      - description: GL.iNet Comet (RM10RC)
+        items:
+          - const: glinet,rm10rc
+          - const: rockchip,rv1126b
+
       - description: GL.iNet Comet (RM1PE)
         items:
           - const: glinet,rm1pe
