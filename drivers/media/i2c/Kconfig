@@ -1209,6 +1209,14 @@ config VIDEO_ISL7998X
 	  Support for Intersil ISL7998x analog to MIPI-CSI2 or
 	  BT.656 decoder.
 
+config VIDEO_LT86102SXE
+	tristate "Lontium LT86102SXE HDMI 1:2 splitter"
+	depends on I2C && OF && GPIOLIB && REGULATOR
+	help
+	  Power, hotplug detection and sysfs state for the Lontium LT86102SXE
+	  HDMI splitter in front of the LT6911C on the GL.iNet Comet RM10.
+	  GL's userspace (lt86102sxe_setup) configures the chip over i2c-dev.
+
 config VIDEO_LT6911C
 	tristate "Lontium LT6911C decoder"
 	depends on VIDEO_DEV && I2C

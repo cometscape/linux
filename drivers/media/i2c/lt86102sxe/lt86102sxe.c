@@ -1,0 +1,299 @@
+#include "lt86102sxe.h"
+
+#define LT86102SXE_VERSION "v1.0.4"
+
+struct lt86102sxe_priv {
+    struct i2c_client *client;
+    struct gpio_desc *hotplug_gpio;
+    struct gpio_desc *pwdn_gpio;
+    struct regulator *vcc1v8; // 添加电源管理
+    struct regulator *vcc3v3; // 添加电源管理
+    struct delayed_work dwork;// 添加延迟工作队列
+    struct device_attribute hdmi_state_attr;  // 添加设备属性
+    bool hpd_status;
+    bool hdmi_out_status;
+    int irq;
+};
+
+static ssize_t version_show(struct device *dev,
+                                struct device_attribute *attr,
+                                char *buf)
+{
+    return sprintf(buf, "%s\n", LT86102SXE_VERSION);
+}
+
+static DEVICE_ATTR_RO(version); // 只读属性
+
+// 添加 sysfs 属性读取函数
+static ssize_t hdmi_state_show(struct device *dev,
+                                struct device_attribute *attr,
+                                char *buf)
+{
+    struct lt86102sxe_priv *priv = dev_get_drvdata(dev);//0.3版本board开始,HDMI IN默认上拉
+    return sprintf(buf, "%s\n", !gpiod_get_value(priv->hotplug_gpio) ? HDMI_STATE_CONNECTED : HDMI_STATE_DISCONNECTED);
+}
+
+static DEVICE_ATTR_RO(hdmi_state);  // 只读属性
+
+static ssize_t hdmi_out_show(struct device *dev,
+                                struct device_attribute *attr,
+                                char *buf) 
+{
+    struct lt86102sxe_priv *priv = dev_get_drvdata(dev);
+    return sprintf(buf, "%s\n", priv->hdmi_out_status ? HDMI_STATE_CONNECTED : HDMI_STATE_DISCONNECTED);
+}
+
+//hdmi_out属性状态依赖用户层lt86102sxe_setup写入
+static ssize_t hdmi_out_store(struct device *dev,
+                               struct device_attribute *attr, const char *buf,
+                               size_t count)
+{
+    struct lt86102sxe_priv *priv = dev_get_drvdata(dev);
+
+    if (0 == strncmp(buf, HDMI_STATE_CONNECTED, count))
+    {
+        priv->hdmi_out_status = true;
+    }
+    else if(0 == strncmp(buf, HDMI_STATE_DISCONNECTED, count))
+    {
+        priv->hdmi_out_status = false;
+    }
+    else
+    {
+        priv->hdmi_out_status = false;//默认断开
+    }
+
+    return count;
+}
+
+static DEVICE_ATTR(hdmi_out, 0664, hdmi_out_show, hdmi_out_store); //可读写属性
+
+static void lt86102sxe_power(struct i2c_client *client, int on)
+{
+    int ret;
+
+    if (on) {
+		ret = pm_runtime_get_sync(&client->dev);
+		if (ret < 0) {
+			pm_runtime_put_noidle(&client->dev);
+		}
+	} else {
+		pm_runtime_put(&client->dev);
+	}
+}
+
+static void trigger_uevent(struct i2c_client *client, bool connected) {
+    // char *envp[] = {
+    //     connected ? "HDMI_STATE=connected" : "HDMI_STATE=disconnected",
+    //     NULL
+    // };
+
+    // kobject_uevent_env(&client->dev.kobj, connected ? KOBJ_ADD : KOBJ_REMOVE, envp);
+    kobject_uevent(&client->dev.kobj, connected ? KOBJ_ADD : KOBJ_REMOVE);
+    dev_info(&client->dev, "Sending HDMI %s event\n",
+             connected ? "connect" : "disconnect");
+}
+
+//防抖工作队列处理函数
+static void lt86102sxe_hotplug_work_func(struct work_struct *work)
+{
+    struct lt86102sxe_priv *priv = container_of(work, struct lt86102sxe_priv, 
+                                               dwork.work);
+    bool hotplug = gpiod_get_value(priv->hotplug_gpio);
+
+    if (hotplug != priv->hpd_status) {
+        trigger_uevent(priv->client, !hotplug);//0.3版本board开始,HDMI IN默认上拉
+        priv->hpd_status = hotplug;
+        lt86102sxe_power(priv->client, !priv->hpd_status);
+    }
+}
+
+/* HPD中断处理 */
+static irqreturn_t plugin_detect_irq_handler(int irq, void *dev_id)
+{
+    struct lt86102sxe_priv *priv = dev_id;
+
+    bool current_state = gpiod_get_value(priv->hotplug_gpio);
+
+    // 取消之前的延时工作（如果有）
+    cancel_delayed_work(&priv->dwork);
+    // 延时执行防抖处理
+    schedule_delayed_work(&priv->dwork, 
+        msecs_to_jiffies(current_state ? HPD_PLUG_IN_DEBOUNCE_MS : 
+                                       HPD_PLUG_OUT_DEBOUNCE_MS));
+
+    // if(!priv->hpd_status)
+    // {
+    //     trigger_uevent(priv->client, gpiod_get_value(priv->hotplug_gpio));
+    //     priv->hpd_status = true;
+    // }
+
+    return IRQ_HANDLED;
+}
+
+/* Probe函数 */
+static int lt86102sxe_probe(struct i2c_client *client)
+{
+    struct device *dev = &client->dev;
+    struct lt86102sxe_priv *priv;
+    bool hotplug;
+    int ret;
+
+    dev_info(dev, "LT86102SXE probe\n");
+    dev_info(dev, "version: %s", LT86102SXE_VERSION);
+
+    priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+    if (!priv)
+        return -ENOMEM;
+
+    priv->client = client;
+    i2c_set_clientdata(client, priv);
+
+    // 获取 pwdn-gpios
+    // priv->pwdn_gpio = devm_gpiod_get_optional(dev, "pwdn", GPIOD_OUT_HIGH);
+    // if (IS_ERR(priv->pwdn_gpio)) {
+    //     ret = PTR_ERR(priv->pwdn_gpio);
+    //     dev_err(dev, "Failed to get pwdn GPIO: %d\n", ret);
+    //     return ret;
+    // }
+
+    //0.3版本board开始使用gpio电源管理
+    priv->vcc1v8 = devm_regulator_get(&client->dev, "vcc18");
+    if (IS_ERR(priv->vcc1v8)) {
+      ret = PTR_ERR(priv->vcc1v8);
+      dev_err(dev, "Failed to get vcc1v8 regulator: %d\n", ret);
+      return ret;
+    }
+
+    if (regulator_enable(priv->vcc1v8)) {
+        dev_err(&client->dev, "Failed to enable 1.8V supply");
+        return -EIO;
+    }
+
+    ret = regulator_set_voltage(priv->vcc1v8, 1800000, 1800000);
+    if (ret)
+        dev_warn(dev, "vcc1v8 voltage set failed: %d\n", ret);
+    dev_info(dev, "vcc1v8 regulator enabled successfully\n");
+
+    msleep(1); // 3.3V启动比1.8晚1ms
+
+    priv->vcc3v3 = devm_regulator_get(&client->dev, "vcc33");
+    if (IS_ERR(priv->vcc3v3)) {
+        ret = PTR_ERR(priv->vcc3v3);
+        dev_err(dev, "Failed to get vcc3v3 regulator: %d\n", ret);
+        return ret;
+    }
+
+    if (regulator_enable(priv->vcc3v3)) {
+        dev_err(&client->dev, "Failed to enable 3.3V supply");
+        return -EIO;
+    }
+    ret = regulator_set_voltage(priv->vcc3v3, 3300000, 3300000);
+    if (ret)
+        dev_warn(dev, "vcc3v3 voltage set failed: %d\n", ret);
+    dev_info(dev, "vcc3v3 regulator enabled successfully\n");
+
+    priv->hotplug_gpio = devm_gpiod_get(dev, "hotplug", GPIOD_IN); // ACTIVE_HIGH
+    if (IS_ERR(priv->hotplug_gpio)) {
+        ret = PTR_ERR(priv->hotplug_gpio);
+        dev_err(dev, "Failed to get hotplug GPIO: %d\n", ret);
+        return ret;
+    }
+
+    // 初始化延迟工作队列
+    INIT_DELAYED_WORK(&priv->dwork, lt86102sxe_hotplug_work_func);
+
+    hotplug = gpiod_get_value(priv->hotplug_gpio);
+    dev_info(dev, "hotplug Status: %s[%d]\n",
+             !hotplug ? "Connected" : "Disconnected", hotplug);
+    trigger_uevent(client, !hotplug); // 0.3版本board开始,HDMI IN默认上拉
+    priv->hpd_status = hotplug;
+
+    // 创建持久化的 sysfs 属性
+    if(device_create_file(&client->dev, &dev_attr_version))
+    {
+        dev_err(dev, "Failed to create version sysfs file\n");
+    }
+
+    if(device_create_file(&client->dev, &dev_attr_hdmi_state))
+    {
+        dev_err(dev, "Failed to create hdmi_state sysfs file\n");
+    }
+
+    if(device_create_file(&client->dev, &dev_attr_hdmi_out))
+    {
+        dev_err(dev, "Failed to create hdmi_out sysfs file\n");
+    }
+    
+    /* 注册中断 */
+    priv->irq = gpiod_to_irq(priv->hotplug_gpio);
+    ret = devm_request_threaded_irq(dev, priv->irq, NULL,
+                                    plugin_detect_irq_handler,
+                                    IRQF_ONESHOT | IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
+                                    DRIVER_NAME, priv);
+
+    // 使能设备的电源管理运行时
+    pm_runtime_set_active(dev);
+    pm_runtime_enable(dev);
+    pm_runtime_idle(dev);
+
+    if(!priv->hpd_status)
+        lt86102sxe_power(client, !priv->hpd_status);
+    dev_info(dev, "LT86102SXE probed successfully\n");
+
+    return 0;
+}
+
+/* Remove函数 */
+static void lt86102sxe_remove(struct i2c_client *client)
+{
+    struct lt86102sxe_priv *priv = i2c_get_clientdata(client);
+    struct device *dev = &client->dev;
+
+    cancel_delayed_work_sync(&priv->dwork);
+
+    device_remove_file(dev, &dev_attr_version);
+
+    device_remove_file(dev, &dev_attr_hdmi_state);
+
+    device_remove_file(dev, &dev_attr_hdmi_out);
+
+    pm_runtime_get_sync(dev);
+    // 禁用设备的电源管理运行时
+    pm_runtime_disable(dev);
+
+    regulator_disable(priv->vcc1v8);
+    regulator_disable(priv->vcc3v3);
+    dev_info(dev, "vcc1v8 and vcc3v3 regulators disabled successfully\n");
+    
+    dev_info(dev, "LT86102SXE remove successfully\n");
+}
+
+/* 设备树匹配表 */
+static const struct of_device_id lt86102sxe_of_match[] = {
+    { .compatible = "lontium,lt86102sxe" },
+    { }
+};
+MODULE_DEVICE_TABLE(of, lt86102sxe_of_match);
+
+/* I2C设备ID表 */
+static const struct i2c_device_id lt86102sxe_id[] = {
+    { "lt86102sxe", 0 },
+    { }
+};
+MODULE_DEVICE_TABLE(i2c, lt86102sxe_id);
+
+static struct i2c_driver lt86102sxe_driver = {
+    .driver = {
+        .name = DRIVER_NAME,
+        .of_match_table = lt86102sxe_of_match,
+    },
+    .probe = lt86102sxe_probe,
+    .remove = lt86102sxe_remove,
+    .id_table = lt86102sxe_id,
+};
+
+module_i2c_driver(lt86102sxe_driver);
+
+MODULE_DESCRIPTION("lontium, lt86102sxe HDMI Controller Driver");
+MODULE_LICENSE("GPL v2");
