@@ -630,10 +630,14 @@ static bool gsv1127x_rcv_supported_res(struct v4l2_subdev *sd, u32 width,
 	is_enough = (width > 120 && height > 120);	//分辨率长宽大于100,不进行比例分配了
 
                             //多一帧不影响
-	is_valid_fps = (fps >= 29 && fps <= 31) || 
-					(fps >= 59 && fps <= 60) ||
-					(fps == 50) ||
-					(fps >= 24 && fps <= 25);
+	/*
+	 * The bridge rounds the frame rate: 60.004 and 60.317 Hz (1024x768,
+	 * 800x600) read as 61, so allow one either side of each rate.
+	 */
+	is_valid_fps = (fps >= 23 && fps <= 26) ||
+					(fps >= 29 && fps <= 31) ||
+					(fps >= 49 && fps <= 51) ||
+					(fps >= 59 && fps <= 61);
 
 	// 分辨率比例必须是16:9、16:10、4:3、5:4之一,且帧率必须合法
 	// if ((is_16_9 || is_16_10 || is_3_2 || is_4_3 || is_5_4 || is_special) && is_valid_fps) {
@@ -724,6 +728,12 @@ static int gsv1127x_get_detected_timings(struct v4l2_subdev *sd,
 	bt->height = vact;
 	bt->vsync = vs;
 	bt->hsync = hs;
+	/*
+	 * The frequency-meter reads above are disabled in GL's driver, which
+	 * left pixel_clock uninitialised: every comparison of timings then
+	 * saw a change. Derive it from the measured totals and frame rate.
+	 */
+	pixel_clock = (hact + hfp + hs + hbp) * (vact + vfp + vs + vbp) * frame_rate;
 	bt->pixelclock = pixel_clock;
 	bt->hfrontporch = hfp;
 	bt->vfrontporch = vfp;
@@ -823,7 +833,12 @@ static void gsv1127x_format_change(struct v4l2_subdev *sd)
 		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
 	};
     
+	bool was_nosignal = gsv1127x->nosignal;
+	bool changed = false;
+
 	if (gsv1127x_get_detected_timings(sd, &timings)) {
+		/* unsupported or unreadable timings: report no signal */
+		gsv1127x->nosignal = true;
 		enable_stream(sd, false);
 
 		v4l2_dbg(1, debug, sd, "%s: No signal\n", __func__);
@@ -835,10 +850,18 @@ static void gsv1127x_format_change(struct v4l2_subdev *sd)
 			v4l2_print_dv_timings(sd->name,
 					"Format_change: New format: ",
 					&timings, false);
+			changed = true;
 		}
 	}
 
-	if (sd->devnode)
+	/*
+	 * GL's driver sent SOURCE_CHANGE on every poll, once a second, and a
+	 * streamer that follows the source restarts capture on each one: send
+	 * it only when the timings or the signal state changed.
+	 */
+	if (gsv1127x->nosignal != was_nosignal)
+		changed = true;
+	if (changed && sd->devnode)
 		v4l2_subdev_notify_event(sd, &gsv1127x_ev_fmt);
 }
 
@@ -854,12 +877,12 @@ static int gsv1127x_isr(struct v4l2_subdev *sd, u32 status, bool *handled)
 
 static irqreturn_t gsv1127x_res_change_irq_handler(int irq, void *dev_id)
 {
-	struct gsv1127x_state *gsv1127x = dev_id;
-	bool handled;
-
-	// gsv1127x_isr(&gsv1127x->sd, 0, &handled);
-
-	return handled ? IRQ_HANDLED : IRQ_NONE;
+	/*
+	 * GL's handler returned an uninitialised flag; its ISR call is
+	 * disabled and the work it would queue is never set up. No Comet
+	 * board wires this interrupt, so the driver polls instead.
+	 */
+	return IRQ_NONE;
 }
 
 static irqreturn_t plugin_detect_irq_handler(int irq, void *dev_id)
@@ -921,7 +944,7 @@ static int gsv1127x_s_dv_timings(struct v4l2_subdev *sd, unsigned int pad,
 {
 	struct gsv1127x_state *gsv1127x = to_state(sd);
 
-    dev_info(&gsv1127x->i2c_client->dev, "%s\n", __func__);
+	dev_dbg(&gsv1127x->i2c_client->dev, "%s\n", __func__);
 	if (!timings)
 		return -EINVAL;
 
