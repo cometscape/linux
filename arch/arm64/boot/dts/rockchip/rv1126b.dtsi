@@ -190,6 +190,38 @@
 		resets = <&cru SRST_T_WDT_NS>;
 	};
 
+	otp: efuse@20b90000 {
+		compatible = "rockchip,rv1126b-otp";
+		reg = <0x20b90000 0x4000>;
+		clocks = <&cru CLK_USER_OTPC_NS>, <&cru PCLK_OTPC_NS>,
+			 <&cru PCLK_OTP_MASK>, <&cru CLK_SBPI_OTPC_NS>;
+		clock-names = "otp", "apb_pclk", "phy", "sbpi";
+		resets = <&cru SRST_USER_OTPC_NS>, <&cru SRST_P_OTPC_NS>,
+			 <&cru SRST_P_OTP_MASK>, <&cru SRST_SBPI_OTPC_NS>;
+		reset-names = "otp", "apb", "phy", "sbpi";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		specification_serial_number: specification-serial-number@8 {
+			reg = <0x08 0x1>;
+			bits = <0 5>;
+		};
+
+		cpu_leakage: cpu-leakage@32 {
+			reg = <0x32 0x1>;
+		};
+
+		/* the CPU ring oscillator's speed, measured in production */
+		cpu_pvtpll: cpu-pvtpll@3a {
+			reg = <0x3a 0x2>;
+		};
+
+		cpu_mbist_vmin: cpu-mbist-vmin@74 {
+			reg = <0x74 0x1>;
+			bits = <0 4>;
+		};
+	};
+
 	tsadc: tsadc@20bb0000 {
 		compatible = "rockchip,rv1126b-tsadc";
 		reg = <0x20bb0000 0x400>;
