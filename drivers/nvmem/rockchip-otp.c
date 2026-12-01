@@ -408,6 +408,14 @@ static const struct rockchip_data rk3568_data = {
 	.reg_read = rk3568_otp_read,
 };
 
+static const struct rockchip_data rv1126b_data = {
+	.size = 0x90,
+	.word_size = sizeof(u16),
+	.clks = rk3568_otp_clocks,
+	.num_clks = ARRAY_SIZE(rk3568_otp_clocks),
+	.reg_read = rk3568_otp_read,
+};
+
 static const struct rockchip_data rk3576_data = {
 	.size = 0x100,
 	.read_offset = 0x700,
@@ -466,6 +474,10 @@ static const struct of_device_id rockchip_otp_match[] = {
 	{
 		.compatible = "rockchip,rv1126-otp",
 		.data = &rv1126_data,
+	},
+	{
+		.compatible = "rockchip,rv1126b-otp",
+		.data = &rv1126b_data,
 	},
 	{ /* sentinel */ },
 };
