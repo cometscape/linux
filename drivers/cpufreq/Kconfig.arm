@@ -3,6 +3,17 @@
 # ARM CPU Frequency scaling drivers
 #
 
+config ARM_ROCKCHIP_RV1126B_CPUFREQ
+	tristate "Rockchip RV1126B per-chip CPU voltage selection"
+	depends on ARCH_ROCKCHIP || COMPILE_TEST
+	depends on NVMEM_ROCKCHIP_OTP
+	depends on CPUFREQ_DT
+	select PM_OPP
+	help
+	  Selects the RV1126B's CPU voltages for each chip from the production
+	  measurement Rockchip stores in its OTP, then starts cpufreq-dt. Faster
+	  chips run each CPU frequency at a lower voltage.
+
 config ARM_ALLWINNER_SUN50I_CPUFREQ_NVMEM
 	tristate "Allwinner nvmem based SUN50I CPUFreq driver"
 	depends on ARCH_SUNXI || COMPILE_TEST
