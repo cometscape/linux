@@ -19,9 +19,28 @@
 	 * comes from GPLL, the rest from the core PVTPLL, whose ring the
 	 * driver keeps at or below the nominal rate.
 	 */
+	/*
+	 * The plain opp-microvolt values are the slowest chips' (grade L0),
+	 * raised to 950 mV, Rockchip's minimum below 10 degrees C, which is
+	 * applied at all temperatures here. The RV1126B cpufreq driver reads
+	 * the chip's production PVTPLL measurement from the OTP, maps it to a
+	 * grade through rockchip,pvtm-voltage-sel (Rockchip's ranges; grades
+	 * 4-8 share the base voltages here, so they are one row) and selects
+	 * that grade's opp-microvolt-L<n>. Below 1296 MHz every grade runs at
+	 * the 950 mV floor.
+	 */
 	cpu_opp_table: opp-table-cpu {
 		compatible = "operating-points-v2";
 		opp-shared;
+		nvmem-cells = <&cpu_pvtpll>, <&specification_serial_number>;
+		nvmem-cell-names = "pvtm", "specification_serial_number";
+		rockchip,pvtm-voltage-sel = <
+			0	1669	0
+			1670	1714	1
+			1715	1759	2
+			1760	1804	3
+			1805	9999	4
+		>;
 
 		opp-594000000 {
 			opp-hz = /bits/ 64 <594000000>;
@@ -51,24 +70,40 @@
 		opp-1296000000 {
 			opp-hz = /bits/ 64 <1296000000>;
 			opp-microvolt = <1000000 1000000 1150000>;
+			opp-microvolt-L1 = <975000 975000 1150000>;
+			opp-microvolt-L2 = <950000 950000 1150000>;
+			opp-microvolt-L3 = <950000 950000 1150000>;
+			opp-microvolt-L4 = <950000 950000 1150000>;
 			clock-latency-ns = <40000>;
 		};
 
 		opp-1416000000 {
 			opp-hz = /bits/ 64 <1416000000>;
 			opp-microvolt = <1025000 1025000 1150000>;
+			opp-microvolt-L1 = <1000000 1000000 1150000>;
+			opp-microvolt-L2 = <975000 975000 1150000>;
+			opp-microvolt-L3 = <975000 975000 1150000>;
+			opp-microvolt-L4 = <975000 975000 1150000>;
 			clock-latency-ns = <40000>;
 		};
 
 		opp-1512000000 {
 			opp-hz = /bits/ 64 <1512000000>;
 			opp-microvolt = <1050000 1050000 1150000>;
+			opp-microvolt-L1 = <1025000 1025000 1150000>;
+			opp-microvolt-L2 = <1000000 1000000 1150000>;
+			opp-microvolt-L3 = <1000000 1000000 1150000>;
+			opp-microvolt-L4 = <1000000 1000000 1150000>;
 			clock-latency-ns = <40000>;
 		};
 
 		opp-1608000000 {
 			opp-hz = /bits/ 64 <1608000000>;
 			opp-microvolt = <1100000 1100000 1150000>;
+			opp-microvolt-L1 = <1075000 1075000 1150000>;
+			opp-microvolt-L2 = <1050000 1050000 1150000>;
+			opp-microvolt-L3 = <1025000 1025000 1150000>;
+			opp-microvolt-L4 = <1000000 1000000 1150000>;
 			clock-latency-ns = <40000>;
 		};
 	};
