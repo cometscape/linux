@@ -167,6 +167,7 @@ struct rockchip_thermal_sensor {
  * @tshut_mode: the hardware-controlled shutdown mode (0:CRU 1:GPIO)
  * @tshut_polarity: the hardware-controlled active polarity (0:LOW 1:HIGH)
  * @phy_bias: sensor phy bias, saved by @phy_init and restored on resume
+ * @phy_offset: sensor phy offset, saved by @phy_init and restored on resume
  */
 struct rockchip_thermal_data {
 	const struct rockchip_tsadc_chip *chip;
@@ -192,6 +193,7 @@ struct rockchip_thermal_data {
 	enum tshut_polarity tshut_polarity;
 
 	u32 phy_bias;
+	u32 phy_offset;
 };
 
 /*
@@ -290,6 +292,7 @@ struct rockchip_thermal_data {
 
 #define RV1126B_GRF_TSADC_CON0			0x50
 #define RV1126B_GRF_TSADC_CON1			0x54
+#define RV1126B_GRF_TSADC_CON4			0x60
 #define RV1126B_GRF_TSADC_CON6			0x68
 #define RV1126B_GRF_TSADC_ST1			0x114
 #define RV1126B_UNLOCK_VALUE			0xa5
@@ -298,6 +301,8 @@ struct rockchip_thermal_data {
 #define RV1126B_UNLOCK_TRIGGER_MASK		(BIT(8) << 16)
 #define RV1126B_MAX_BIAS			0x7f
 #define RV1126B_BIAS_MASK			(0x7f << 16)
+#define RV1126B_MAX_OFFSET			0xffff
+#define RV1126B_OFFSET_MASK			(0xffff << 16)
 #define RV1126B_CTRL_MASK			(0x8078 << 16)
 
 #define GRF_SARADC_TESTBIT_ON			(0x10001 << 2)
@@ -1264,8 +1269,9 @@ static void rv1126b_tsadc_phy_init(struct rockchip_thermal_data *thermal)
 	u32 val = 0;
 
 	/*
-	 * Keep the bias the boot firmware (or hardware default) left in place
-	 * on first init, and restore it on subsequent ones (resume).
+	 * Keep the bias and offset the boot firmware (or hardware default)
+	 * left in place on first init, and restore them on subsequent ones
+	 * (resume).
 	 */
 	if (!thermal->phy_bias) {
 		regmap_read(grf, RV1126B_GRF_TSADC_CON6, &val);
@@ -1274,9 +1280,16 @@ static void rv1126b_tsadc_phy_init(struct rockchip_thermal_data *thermal)
 		regmap_write(grf, RV1126B_GRF_TSADC_CON6,
 			     thermal->phy_bias | RV1126B_BIAS_MASK);
 	}
+	if (!thermal->phy_offset) {
+		regmap_read(grf, RV1126B_GRF_TSADC_CON4, &val);
+		thermal->phy_offset = val & RV1126B_MAX_OFFSET;
+	} else {
+		regmap_write(grf, RV1126B_GRF_TSADC_CON4,
+			     thermal->phy_offset | RV1126B_OFFSET_MASK);
+	}
 	regmap_read(grf, RV1126B_GRF_TSADC_ST1, &val);
-	dev_dbg(&thermal->pdev->dev, "phy width=0x%x, bias=0x%x\n",
-		val, thermal->phy_bias);
+	dev_dbg(&thermal->pdev->dev, "phy width=0x%x, bias=0x%x, offset=0x%x\n",
+		val, thermal->phy_bias, thermal->phy_offset);
 
 	regmap_write(grf, RV1126B_GRF_TSADC_CON0, RV1126B_CTRL_MASK);
 	regmap_write(grf, RV1126B_GRF_TSADC_CON1,
