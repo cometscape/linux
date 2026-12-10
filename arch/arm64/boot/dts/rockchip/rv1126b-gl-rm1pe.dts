@@ -10,4 +10,32 @@
 / {
 	model = "GL.iNet Comet (RM1PE)";
 	compatible = "glinet,rm1pe", "rockchip,rv1126b";
+
+	/*
+	 * Two front-panel status LEDs on GPIO5_D2 and GPIO5_D3, the only LEDs
+	 * on the board (no separate link LED). GL's firmware drove them from a
+	 * userspace daemon; exposed here so OpenWrt's triggers can. Colours and
+	 * active polarity are provisional (verify on hardware): heartbeat on
+	 * the first line makes the pin's activity visible for the first build.
+	 */
+	gpio-leds {
+		compatible = "gpio-leds";
+
+		/*
+		 * Two LEDs behind one light pipe, both active-low (verified on
+		 * hardware): GPIO5_D3 white (inboard, near SoC), GPIO5_D2 blue
+		 * (outboard). The white LED lights solid at power-on like GL's
+		 * firmware ("ready"); the blue one is left for runtime status.
+		 */
+		led-white {
+			label = "rm1pe:white:power";
+			gpios = <&gpio5 RK_PD3 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "default-on";
+		};
+
+		led-blue {
+			label = "rm1pe:blue:status";
+			gpios = <&gpio5 RK_PD2 GPIO_ACTIVE_LOW>;
+		};
+	};
 };
