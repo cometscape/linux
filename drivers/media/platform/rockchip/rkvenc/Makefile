@@ -7,6 +7,7 @@ rockchip-rkvenc-y += rkvenc.o \
 		     rkvenc-rc.o \
 		     rkvenc-h264.o \
 		     rkvenc-hevc.o \
+		     rkvenc-jpeg.o \
 		     rkvenc-nal.o \
 		     rkvenc-vepu541.o \
 		     rkvenc-vepu541-hw.o \

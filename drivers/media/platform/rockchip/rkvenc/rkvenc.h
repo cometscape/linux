@@ -133,6 +133,7 @@ struct rkvenc_variant {
 	bool vepu540;
 	bool yuv422_packed;	/* takes YUYV/UYVY/YVYU/VYUY sources */
 	bool h264_only;		/* the backend has no HEVC support */
+	bool jpeg;		/* the backend can emit baseline JPEG (VEPU511A) */
 	const struct rkvenc_hw_ops *ops;
 };
 
@@ -206,6 +207,9 @@ struct rkvenc_ctrls {
 	bool hevc_cabac_init;
 
 	u32 framerate;
+
+	/* JPEG (baseline): V4L2_CID_JPEG_COMPRESSION_QUALITY, 1..100. */
+	u8 jpeg_quality;
 };
 
 /* GOP / frame-number state machine (design/02 section 12.2). */
@@ -343,5 +347,9 @@ int rkvenc_hevc_setup(struct rkvenc_ctx *ctx);
 int rkvenc_hevc_write_headers(struct rkvenc_ctx *ctx, u8 *buf, u32 size);
 void rkvenc_hevc_build_pic(struct rkvenc_ctx *ctx,
 			    struct rkvenc_hevc_pic *pic, bool idr);
+
+/* rkvenc-jpeg.c (baseline JPEG, VEPU511A format mode) */
+int rkvenc_jpeg_setup(struct rkvenc_ctx *ctx);
+int rkvenc_jpeg_write_headers(struct rkvenc_ctx *ctx, u8 *buf, u32 size);
 
 #endif /* RKVENC_H */

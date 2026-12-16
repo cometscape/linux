@@ -15,6 +15,8 @@ config VIDEO_ROCKCHIP_RKVENC
 
 	  It encodes NV12 raw frames into H.264 (AVC) or HEVC (H.265)
 	  bitstreams using a stateful memory-to-memory V4L2 interface.
+	  On the VEPU511A core (RV1126B) it also encodes baseline JPEG,
+	  which is a picture-format mode of the same encoder.
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called rockchip-rkvenc.

@@ -61,6 +61,7 @@ static const struct rkvenc_fmt rkvenc_output_fmts[] = {
 static const struct rkvenc_fmt rkvenc_capture_fmts[] = {
 	{ V4L2_PIX_FMT_H264, 1 },
 	{ V4L2_PIX_FMT_HEVC, 1 },
+	{ V4L2_PIX_FMT_JPEG, 1 },
 };
 
 static const struct rkvenc_fmt *
@@ -77,7 +78,14 @@ rkvenc_find_fmt(const struct rkvenc_fmt *fmts, unsigned int n, u32 fourcc)
 static bool rkvenc_cap_fmt_supported(const struct rkvenc_dev *dev,
 				     const struct rkvenc_fmt *fmt)
 {
-	return fmt->fourcc == V4L2_PIX_FMT_H264 || !dev->variant->h264_only;
+	switch (fmt->fourcc) {
+	case V4L2_PIX_FMT_H264:
+		return true;
+	case V4L2_PIX_FMT_JPEG:
+		return dev->variant->jpeg;
+	default:			/* HEVC */
+		return !dev->variant->h264_only;
+	}
 }
 
 static const struct rkvenc_fmt *
@@ -106,9 +114,16 @@ rkvenc_find_out_fmt(const struct rkvenc_dev *dev, u32 fourcc)
 	return fmt && rkvenc_out_fmt_supported(dev, fmt) ? fmt : NULL;
 }
 
-static bool rkvenc_is_h264(u32 fourcc)
+static enum rkvenc_codec rkvenc_fourcc_to_codec(u32 fourcc)
 {
-	return fourcc == V4L2_PIX_FMT_H264;
+	switch (fourcc) {
+	case V4L2_PIX_FMT_HEVC:
+		return RKVENC_CODEC_HEVC;
+	case V4L2_PIX_FMT_JPEG:
+		return RKVENC_CODEC_JPEG;
+	default:
+		return RKVENC_CODEC_H264;
+	}
 }
 
 /* ----------------------------------------------------------------------- */
@@ -134,6 +149,19 @@ static void rkvenc_apply_ctrls(struct rkvenc_ctx *ctx)
 {
 	struct rkvenc_ctrls *c = &ctx->c;
 	bool h264 = ctx->codec == RKVENC_CODEC_H264;
+
+	/*
+	 * JPEG is a single intra image: none of the video-codec rate control,
+	 * GOP, reference or deblock controls apply. Snapshot only quality and
+	 * framerate and leave the rest at zero.
+	 */
+	if (ctx->codec == RKVENC_CODEC_JPEG) {
+		c->jpeg_quality =
+			rkvenc_ctrl_val(ctx, V4L2_CID_JPEG_COMPRESSION_QUALITY);
+		c->framerate = ctx->fps ?: 30;
+		ctx->rc_active = false;
+		return;
+	}
 
 	c->bitrate_mode = rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_BITRATE_MODE);
 	c->bitrate = rkvenc_ctrl_val(ctx, V4L2_CID_MPEG_VIDEO_BITRATE);
@@ -227,8 +255,17 @@ static void rkvenc_apply_ctrls(struct rkvenc_ctx *ctx)
 static void rkvenc_refresh_header(struct rkvenc_ctx *ctx)
 {
 	rkvenc_apply_ctrls(ctx);
-	ctx->hdr_len = ctx->codec == RKVENC_CODEC_H264 ?
-		rkvenc_h264_setup(ctx) : rkvenc_hevc_setup(ctx);
+	switch (ctx->codec) {
+	case RKVENC_CODEC_H264:
+		ctx->hdr_len = rkvenc_h264_setup(ctx);
+		break;
+	case RKVENC_CODEC_JPEG:
+		ctx->hdr_len = rkvenc_jpeg_setup(ctx);
+		break;
+	default:
+		ctx->hdr_len = rkvenc_hevc_setup(ctx);
+		break;
+	}
 }
 
 static void rkvenc_ensure_header(struct rkvenc_ctx *ctx)
@@ -239,14 +276,21 @@ static void rkvenc_ensure_header(struct rkvenc_ctx *ctx)
 
 static int rkvenc_copy_headers(struct rkvenc_ctx *ctx, u8 *buf, u32 size)
 {
-	return ctx->codec == RKVENC_CODEC_H264 ?
-		rkvenc_h264_write_headers(ctx, buf, size) :
-		rkvenc_hevc_write_headers(ctx, buf, size);
+	switch (ctx->codec) {
+	case RKVENC_CODEC_H264:
+		return rkvenc_h264_write_headers(ctx, buf, size);
+	case RKVENC_CODEC_JPEG:
+		return rkvenc_jpeg_write_headers(ctx, buf, size);
+	default:
+		return rkvenc_hevc_write_headers(ctx, buf, size);
+	}
 }
 
 static void rkvenc_update_blocks(struct rkvenc_ctx *ctx)
 {
-	if (ctx->codec == RKVENC_CODEC_H264) {
+	/* JPEG 4:2:0 shares H.264's 16x16 MCU/macroblock geometry. */
+	if (ctx->codec == RKVENC_CODEC_H264 ||
+	    ctx->codec == RKVENC_CODEC_JPEG) {
 		ctx->blocks = (ALIGN(ctx->width, 16) / 16) *
 			      (ALIGN(ctx->height, 16) / 16);
 		ctx->qp_blocks = ctx->blocks;
@@ -442,6 +486,18 @@ static int rkvenc_start_streaming(struct vb2_queue *q, unsigned int count)
 		return -EINVAL;
 	}
 
+	/*
+	 * JPEG format plumbing is wired but the encode path (quant tables +
+	 * JFIF header, VEPU511A fmt mode 2) is not implemented yet. Refuse to
+	 * stream rather than hand back garbage; the format stays enumerable.
+	 */
+	if (ctx->codec == RKVENC_CODEC_JPEG) {
+		dev_info_once(ctx->dev->dev,
+			      "rkvenc: JPEG encode not implemented yet\n");
+		rkvenc_return_dst_bufs(ctx);
+		return -EOPNOTSUPP;
+	}
+
 	/* H.264 pictures up to two macroblocks wide and two rows high hang. */
 	if (ctx->codec == RKVENC_CODEC_H264 && ALIGN(ctx->width, 16) <= 32 &&
 	    ALIGN(ctx->height, 16) > 16) {
@@ -604,8 +660,9 @@ static void rkvenc_device_run(void *priv)
 
 	if (f.codec == RKVENC_CODEC_H264)
 		rkvenc_h264_build_pic(ctx, &f.h264, idr);
-	else
+	else if (f.codec == RKVENC_CODEC_HEVC)
 		rkvenc_hevc_build_pic(ctx, &f.hevc, idr);
+	/* JPEG: single intra image, no slice/reference structure to build. */
 
 	rkvenc_dvfs_job_begin(dev);
 
@@ -814,6 +871,12 @@ static int rkvenc_init_ctrls(struct rkvenc_ctx *ctx)
 	v4l2_ctrl_new_std(hdl, &rkvenc_ctrl_ops,
 			  V4L2_CID_MPEG_VIDEO_AVERAGE_QP, 0, 51, 1, 0);
 
+	/* Baseline JPEG quality (VEPU511A only). */
+	if (ctx->dev->variant->jpeg)
+		v4l2_ctrl_new_std(hdl, &rkvenc_ctrl_ops,
+				  V4L2_CID_JPEG_COMPRESSION_QUALITY,
+				  1, 100, 1, 85);
+
 	if (hdl->error)
 		return hdl->error;
 
@@ -1011,8 +1074,7 @@ static int rkvenc_s_fmt_vid_cap(struct file *file, void *priv,
 
 	rkvenc_try_fmt_vid_cap(ctx, f);
 	ctx->coded_fourcc = f->fmt.pix_mp.pixelformat;
-	ctx->codec = rkvenc_is_h264(f->fmt.pix_mp.pixelformat) ?
-		RKVENC_CODEC_H264 : RKVENC_CODEC_HEVC;
+	ctx->codec = rkvenc_fourcc_to_codec(f->fmt.pix_mp.pixelformat);
 	return 0;
 }
 

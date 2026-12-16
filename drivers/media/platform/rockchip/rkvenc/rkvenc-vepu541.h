@@ -17,6 +17,7 @@
 enum rkvenc_codec {
 	RKVENC_CODEC_H264,
 	RKVENC_CODEC_HEVC,
+	RKVENC_CODEC_JPEG,
 };
 
 struct rkvenc_src {

@@ -62,7 +62,8 @@ static const struct rkvenc_variant rkvenc_variant_rk3568 = {
 
 static const struct rkvenc_variant rkvenc_variant_rv1126b = {
 	.yuv422_packed = true,
-	.h264_only = true,
+	.h264_only = true,	/* VEPU511A backend has no HEVC path yet */
+	.jpeg = true,		/* ...but it does baseline JPEG (fmt mode 2) */
 	.ops = &rkvenc_vepu511a_hw_ops,
 };
 

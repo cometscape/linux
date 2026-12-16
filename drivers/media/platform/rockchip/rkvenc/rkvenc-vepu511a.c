@@ -212,8 +212,15 @@ static int rkvenc_vepu511a_run(struct rkvenc_dev *dev,
 	unsigned int i;
 	u32 off;
 
+	/*
+	 * JPEG is picture-format mode 2 of this same core (select it in the
+	 * PIC-class format register, load the quant tables into the SCL class);
+	 * that path lands in increment 2. HEVC has no VEPU511A backend.
+	 */
 	if (f->codec != RKVENC_CODEC_H264) {
-		dev_err_once(dev->dev, "VEPU511A: only H.264 is implemented\n");
+		dev_err_once(dev->dev,
+			     "VEPU511A: only H.264 is implemented (codec %d)\n",
+			     f->codec);
 		return -EOPNOTSUPP;
 	}
 	if (ALIGN(f->src.width, 64) > VEPU511A_MAX_W_NO_EXT_LINE_BUF) {
