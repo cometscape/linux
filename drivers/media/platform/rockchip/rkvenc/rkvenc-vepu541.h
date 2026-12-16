@@ -95,6 +95,11 @@ struct rkvenc_hevc_pic {
 	u8 nal_unit_type;
 };
 
+struct rkvenc_jpeg_pic {
+	/* 3 x 64 u16 quant tables in VEPU511A register form (Y, Cb, Cr). */
+	const u16 *qtab_regs;
+};
+
 struct rkvenc_rc {
 	u32 target_bits;
 	u8 qp_range;
@@ -118,6 +123,7 @@ struct rkvenc_frame {
 	union {
 		struct rkvenc_h264_pic h264;
 		struct rkvenc_hevc_pic hevc;
+		struct rkvenc_jpeg_pic jpeg;
 	};
 };
 

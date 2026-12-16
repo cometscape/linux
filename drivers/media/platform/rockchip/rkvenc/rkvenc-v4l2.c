@@ -330,6 +330,13 @@ static u32 rkvenc_capture_size(struct rkvenc_ctx *ctx)
 		return min(mbw * mbh * 400, ctx->width * ctx->height / 2) +
 		       RKVENC_HDR_MAX;
 	}
+	/*
+	 * JPEG at a high quality factor can approach the uncompressed size;
+	 * size the buffer for the full 4:2:0 frame so the hardware never
+	 * overflows the bitstream ring (a too-small buffer yields 0 bytes).
+	 */
+	if (ctx->codec == RKVENC_CODEC_JPEG)
+		return ctx->width * ctx->height * 3 / 2 + RKVENC_HDR_MAX;
 	return ctx->width * ctx->height / 2 + RKVENC_HDR_MAX;
 }
 
@@ -486,18 +493,6 @@ static int rkvenc_start_streaming(struct vb2_queue *q, unsigned int count)
 		return -EINVAL;
 	}
 
-	/*
-	 * JPEG format plumbing is wired but the encode path (quant tables +
-	 * JFIF header, VEPU511A fmt mode 2) is not implemented yet. Refuse to
-	 * stream rather than hand back garbage; the format stays enumerable.
-	 */
-	if (ctx->codec == RKVENC_CODEC_JPEG) {
-		dev_info_once(ctx->dev->dev,
-			      "rkvenc: JPEG encode not implemented yet\n");
-		rkvenc_return_dst_bufs(ctx);
-		return -EOPNOTSUPP;
-	}
-
 	/* H.264 pictures up to two macroblocks wide and two rows high hang. */
 	if (ctx->codec == RKVENC_CODEC_H264 && ALIGN(ctx->width, 16) <= 32 &&
 	    ALIGN(ctx->height, 16) > 16) {
@@ -508,10 +503,13 @@ static int rkvenc_start_streaming(struct vb2_queue *q, unsigned int count)
 	rkvenc_update_blocks(ctx);
 	rkvenc_refresh_header(ctx);
 
-	ret = rkvenc_ref_alloc(ctx);
-	if (ret) {
-		rkvenc_return_dst_bufs(ctx);
-		return ret;
+	/* JPEG is intra-only with no reconstruction/reference frames. */
+	if (ctx->codec != RKVENC_CODEC_JPEG) {
+		ret = rkvenc_ref_alloc(ctx);
+		if (ret) {
+			rkvenc_return_dst_bufs(ctx);
+			return ret;
+		}
 	}
 
 	rkvenc_rc_init(ctx);
@@ -602,12 +600,26 @@ static void rkvenc_device_run(void *priv)
 	if (idr)
 		rkvenc_refresh_header(ctx);
 
-	/* JOINED_WITH_1ST_FRAME: prepend the parameter sets to the first
-	 * (or, with PREPEND_SPSPPS_TO_IDR, every requested) IDR. */
-	if (ctx->c.header_mode ==
-		V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME &&
-	    idr && (!ctx->joined_header_done || ctx->c.prepend_spspps)) {
-		vaddr = vb2_plane_vaddr(&dst->vb2_buf, 0);
+	vaddr = vb2_plane_vaddr(&dst->vb2_buf, 0);
+	if (ctx->codec == RKVENC_CODEC_JPEG) {
+		/*
+		 * Each JPEG frame is a self-contained image: the hardware emits
+		 * only the entropy-coded scan, so the full JFIF header is
+		 * prepended to every capture buffer, not just the first.
+		 */
+		if (vaddr) {
+			if (rkvenc_copy_headers(ctx, vaddr,
+						vb2_plane_size(&dst->vb2_buf, 0)) >= 0)
+				hdr_len = ctx->hdr_len;
+		} else {
+			dev_warn_once(dev->dev,
+				      "JPEG needs an MMAP capture buffer\n");
+		}
+	} else if (ctx->c.header_mode ==
+			V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME &&
+		   idr && (!ctx->joined_header_done || ctx->c.prepend_spspps)) {
+		/* JOINED_WITH_1ST_FRAME: prepend the parameter sets to the first
+		 * (or, with PREPEND_SPSPPS_TO_IDR, every requested) IDR. */
 		if (vaddr) {
 			if (rkvenc_copy_headers(ctx, vaddr,
 						vb2_plane_size(&dst->vb2_buf, 0)) >= 0) {
@@ -662,7 +674,8 @@ static void rkvenc_device_run(void *priv)
 		rkvenc_h264_build_pic(ctx, &f.h264, idr);
 	else if (f.codec == RKVENC_CODEC_HEVC)
 		rkvenc_hevc_build_pic(ctx, &f.hevc, idr);
-	/* JPEG: single intra image, no slice/reference structure to build. */
+	else	/* JPEG: a still image; only the quant tables vary per stream. */
+		f.jpeg.qtab_regs = ctx->jpeg_qtab_regs;
 
 	rkvenc_dvfs_job_begin(dev);
 

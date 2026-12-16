@@ -296,6 +296,15 @@ struct rkvenc_ctx {
 
 	struct rkvenc_h264_seq h264_seq;
 	struct rkvenc_hevc_seq hevc_seq;
+
+	/* Baseline JPEG quant tables (raster order, actual quant values
+	 * 1..255) derived from jpeg_quality in rkvenc_jpeg_setup(). Shared by
+	 * the JFIF DQT segment and the VEPU511A quant-table registers. */
+	u8 jpeg_qtab_y[64];
+	u8 jpeg_qtab_c[64];
+	/* The same tables in VEPU511A quant-register form (3 x 64 u16,
+	 * transposed 0x8000/q), handed to the backend through the frame. */
+	u16 jpeg_qtab_regs[192];
 };
 
 /* rkvenc.c */
@@ -351,5 +360,8 @@ void rkvenc_hevc_build_pic(struct rkvenc_ctx *ctx,
 /* rkvenc-jpeg.c (baseline JPEG, VEPU511A format mode) */
 int rkvenc_jpeg_setup(struct rkvenc_ctx *ctx);
 int rkvenc_jpeg_write_headers(struct rkvenc_ctx *ctx, u8 *buf, u32 size);
+/* Fill the VEPU511A quant-table registers (3 x 64 u16: Y, Cb, Cr) with the
+ * transposed reciprocal (0x8000 / q) form the hardware expects. */
+void rkvenc_jpeg_fill_quant_regs(const struct rkvenc_ctx *ctx, u16 tab[192]);
 
 #endif /* RKVENC_H */

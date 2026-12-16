@@ -75,6 +75,22 @@
 #define VEPU511A_ADR_SMEAR_RD			0x02e0
 #define VEPU511A_ADR_SMEAR_WR			0x02e4
 
+/*
+ * FRAME class: JPEG uses its own source and bitstream address registers,
+ * distinct from the H.264 set above (confirmed against a stock RV1126B
+ * register capture). Geometry/format/stride registers are shared.
+ */
+#define VEPU511A_JPEG_BSBT_ADDR			0x0400	/* bitstream ring top */
+#define VEPU511A_JPEG_BSBB_ADDR			0x0404	/* bitstream ring bottom */
+#define VEPU511A_JPEG_ADR_BSBS			0x0408	/* bitstream write start */
+#define VEPU511A_JPEG_BSBR_ADDR			0x040c	/* bitstream read pointer */
+#define VEPU511A_JPEG_ADR_SRC0			0x0420	/* luma */
+#define VEPU511A_JPEG_ADR_SRC1			0x0424	/* chroma */
+#define VEPU511A_JPEG_ADR_SRC2			0x0428
+/* SCL class: baseline-JPEG quant tables, 3 x 64 u16 (Y, Cb, Cr), two per
+ * register, stored as the transposed reciprocal 0x8000 / q. */
+#define VEPU511A_JPEG_QTAB			0x2ca0
+
 /* FRAME class: picture */
 #define VEPU511A_ENC_PIC			0x0300
 #define   VEPU511A_ENC_PIC_ENC_STND		GENMASK(1, 0)
@@ -149,6 +165,8 @@
 #define VEPU511A_ST_ENC				0x4020
 #define   VEPU511A_ST_ENC_BUSY			GENMASK(1, 0)
 #define   VEPU511A_ST_ENC_SCLR			BIT(2)
+/* JPEG encoded byte count (the vendor HAL's jpeg_head_bits_l32). */
+#define VEPU511A_ST_JPEG_BS_LEN			0x4064
 
 #define VEPU511A_REG_WINDOW			0x6000
 

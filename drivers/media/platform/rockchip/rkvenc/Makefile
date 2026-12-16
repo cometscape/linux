@@ -13,6 +13,7 @@ rockchip-rkvenc-y += rkvenc.o \
 		     rkvenc-vepu541-hw.o \
 		     rkvenc-vepu511a.o \
 		     rkvenc-vepu511a-golden.o \
+		     rkvenc-vepu511a-jpeg-golden.o \
 		     rkvenc-vepu541-h264.o \
 		     rkvenc-vepu541-hevc.o \
 		     rkvenc-vepu541-tables.o

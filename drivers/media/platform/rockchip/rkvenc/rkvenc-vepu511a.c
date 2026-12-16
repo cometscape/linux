@@ -15,6 +15,7 @@
 #include <linux/videodev2.h>
 
 #include "rkvenc-vepu511a-golden.h"
+#include "rkvenc-vepu511a-jpeg-golden.h"
 #include "rkvenc-vepu511a-regs.h"
 #include "rkvenc.h"
 
@@ -203,6 +204,87 @@ static void vepu511a_frame_patch(const struct rkvenc_frame *f, u32 *r)
 	vepu511a_h264_syntax(f, r);
 }
 
+/*
+ * Baseline JPEG, picture-format mode 2 of the same core. The vendor driver
+ * writes a strict subset of the H.264 register set for JPEG; we replay the
+ * captured JPEG image and overwrite geometry, the JPEG source/bitstream
+ * addresses (a different register set from H.264), and the quant tables.
+ *
+ * Scope and known limitations (validated on RV1126B silicon, 2026-12-16):
+ *  - Input is NV12 (4:2:0 semi-planar) only. The stock encoder always fed
+ *    JPEG NV12 (the captured golden has SRC_FMT CFMT=0 with the chroma plane
+ *    at +w*h), and in picture-format mode the core does NOT honor the UYVY
+ *    SRC_FMT CFMT bit the way H.264 mode does on this same core: packed UYVY
+ *    is then read as planar and comes out striped with a magenta cast. Do
+ *    NOT point a UYVY 4:2:2 producer at this path (e.g. ustreamer
+ *    --encoder=m2m-image on the rkcif UYVY capture) without first teaching
+ *    picture-mode to honor the packed-format bits.
+ *  - Output is ~8x larger than CPU libjpeg at the same nominal quality (poor
+ *    quant/entropy efficiency); tune the quant tables before using this as an
+ *    MJPEG stream source. Direct-V4L2 NV12 encodes/snapshots are fine.
+ */
+static void vepu511a_jpeg_patch(const struct rkvenc_frame *f, u32 *r)
+{
+	u32 w8 = ALIGN(f->src.width, 8), h8 = ALIGN(f->src.height, 8);
+	const u16 *q = f->jpeg.qtab_regs;
+	unsigned int i;
+
+	img_set(r, VEPU511A_ENC_RSL,
+		FIELD_PREP(VEPU511A_ENC_RSL_WD8_M1, w8 / 8 - 1) |
+		FIELD_PREP(VEPU511A_ENC_RSL_HD8_M1, h8 / 8 - 1));
+	img_set(r, VEPU511A_SRC_FILL,
+		FIELD_PREP(VEPU511A_SRC_FILL_W, w8 - f->src.width) |
+		FIELD_PREP(VEPU511A_SRC_FILL_H, h8 - f->src.height));
+	img_set(r, VEPU511A_SRC_STRD0, f->src.stride[0]);
+	img_set(r, VEPU511A_SRC_STRD1, f->src.stride[1]);
+	img_set(r, VEPU511A_SRC_FMT,
+		vepu511a_src_fmt(f->src.fourcc) | VEPU511A_SRC_FMT_OUT_420);
+
+	img_set(r, VEPU511A_JPEG_ADR_SRC0, f->src.plane[0]);
+	img_set(r, VEPU511A_JPEG_ADR_SRC1, f->src.plane[1]);
+	img_set(r, VEPU511A_JPEG_ADR_SRC2, f->src.plane[1]);
+
+	/* Linear bitstream buffer; the hardware appends after the JFIF header
+	 * the core wrote at the front (f->bs.offset). */
+	img_set(r, VEPU511A_JPEG_BSBB_ADDR, f->bs.base);
+	img_set(r, VEPU511A_JPEG_BSBT_ADDR, f->bs.base + f->bs.size - 1);
+	img_set(r, VEPU511A_JPEG_ADR_BSBS, f->bs.base + f->bs.offset);
+	img_set(r, VEPU511A_JPEG_BSBR_ADDR, f->bs.base);
+
+	/* 3 x 64 u16 quant tables, two entries per 32-bit register. */
+	for (i = 0; i < 192; i += 2)
+		img_set(r, VEPU511A_JPEG_QTAB + i * 2, rkvenc_pair(q[i], q[i + 1]));
+}
+
+static int rkvenc_vepu511a_jpeg_run(struct rkvenc_dev *dev,
+				    const struct rkvenc_frame *f)
+{
+	struct rkvenc_vepu511a_img *img = dev->img;
+	void __iomem *regs = dev->regs;
+	unsigned int i;
+	u32 off;
+
+	for (i = 0; i < VEPU511A_JPEG_GOLDEN_N; i++)
+		img->regs[rkvenc_vepu511a_jpeg_golden_off[i] / 4] =
+			rkvenc_vepu511a_jpeg_golden_val[i];
+	vepu511a_jpeg_patch(f, img->regs);
+
+	/* Encode-done and the JPEG bitstream-overflow/length interrupts; the
+	 * captured image enables all 15 sources, most of which don't end a job. */
+	img->regs[VEPU511A_INT_EN / 4] = VEPU511A_INT_ENC_DONE |
+					 VEPU511A_INT_JBSF_OFLW |
+					 VEPU511A_INT_JBUF_LENS |
+					 VEPU511A_INT_ERRORS;
+
+	writel(VEPU511A_INT_ALL, regs + VEPU511A_INT_CLR);
+	for (i = 0; i < VEPU511A_JPEG_GOLDEN_N; i++) {
+		off = rkvenc_vepu511a_jpeg_golden_off[i];
+		writel_relaxed(img->regs[off / 4], regs + off);
+	}
+	writel(FIELD_PREP(VEPU511A_ENC_STRT_CMD, 1), regs + VEPU511A_ENC_STRT);
+	return 0;
+}
+
 static int rkvenc_vepu511a_run(struct rkvenc_dev *dev,
 			       const struct rkvenc_frame *f)
 {
@@ -212,21 +294,20 @@ static int rkvenc_vepu511a_run(struct rkvenc_dev *dev,
 	unsigned int i;
 	u32 off;
 
-	/*
-	 * JPEG is picture-format mode 2 of this same core (select it in the
-	 * PIC-class format register, load the quant tables into the SCL class);
-	 * that path lands in increment 2. HEVC has no VEPU511A backend.
-	 */
-	if (f->codec != RKVENC_CODEC_H264) {
-		dev_err_once(dev->dev,
-			     "VEPU511A: only H.264 is implemented (codec %d)\n",
-			     f->codec);
-		return -EOPNOTSUPP;
-	}
 	if (ALIGN(f->src.width, 64) > VEPU511A_MAX_W_NO_EXT_LINE_BUF) {
 		dev_err_once(dev->dev,
 			     "VEPU511A: widths over %u need the external line buffer (got %u)\n",
 			     VEPU511A_MAX_W_NO_EXT_LINE_BUF, f->src.width);
+		return -EOPNOTSUPP;
+	}
+
+	/* JPEG is picture-format mode 2 of this same core. HEVC has no backend. */
+	if (f->codec == RKVENC_CODEC_JPEG)
+		return rkvenc_vepu511a_jpeg_run(dev, f);
+	if (f->codec != RKVENC_CODEC_H264) {
+		dev_err_once(dev->dev,
+			     "VEPU511A: only H.264 and JPEG are implemented (codec %d)\n",
+			     f->codec);
 		return -EOPNOTSUPP;
 	}
 
@@ -262,6 +343,14 @@ static int rkvenc_vepu511a_run(struct rkvenc_dev *dev,
 static void rkvenc_vepu511a_result(struct rkvenc_dev *dev, u32 *bytes,
 				   u32 *qp_sum)
 {
+	/* JPEG reports its encoded length in a separate status register and
+	 * has no QP accounting. */
+	if (dev->job_ctx && dev->job_ctx->codec == RKVENC_CODEC_JPEG) {
+		*bytes = readl(dev->regs + VEPU511A_ST_JPEG_BS_LEN);
+		*qp_sum = 0;
+		return;
+	}
+
 	/* The high 8 bits of the length only matter past 4 GiB. */
 	*bytes = readl(dev->regs + VEPU511A_ST_BS_LEN_L32);
 	*qp_sum = readl(dev->regs + VEPU511A_ST_QP_SUM);
@@ -283,7 +372,7 @@ static u32 rkvenc_vepu511a_irq_ack(struct rkvenc_dev *dev)
 		ev |= RKVENC_EV_DONE;
 	if (sta & VEPU511A_INT_SCLR_DONE)
 		ev |= RKVENC_EV_SCLR;
-	if (sta & VEPU511A_INT_BSF_OFLW)
+	if (sta & (VEPU511A_INT_BSF_OFLW | VEPU511A_INT_JBSF_OFLW))
 		ev |= RKVENC_EV_OFLW;
 	if (sta & VEPU511A_INT_ERRORS)
 		ev |= RKVENC_EV_ERROR;

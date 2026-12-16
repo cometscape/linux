@@ -27,6 +27,10 @@ static bool rkvenc_gop_intra_only(struct rkvenc_ctx *ctx)
 	u32 w16 = ALIGN(ctx->width, 16) / 16;
 	u32 h16 = ALIGN(ctx->height, 16) / 16;
 
+	/* JPEG is a sequence of independent still images: every frame intra. */
+	if (ctx->codec == RKVENC_CODEC_JPEG)
+		return true;
+
 	if (ctx->codec == RKVENC_CODEC_HEVC)
 		return ctx->height <= 64;
 
