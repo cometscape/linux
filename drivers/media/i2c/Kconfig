@@ -1217,6 +1217,19 @@ config VIDEO_LT86102SXE
 	  HDMI splitter in front of the LT6911C on the GL.iNet Comet RM10.
 	  GL's userspace (lt86102sxe_setup) configures the chip over i2c-dev.
 
+config VIDEO_GSV2705
+	tristate "GScoolink GSV2705 4:1 HDMI switch"
+	depends on I2C && OF && GPIOLIB
+	help
+	  GScoolink GSV2705 4-in/1-out HDMI 2.0 switch with an embedded
+	  RISC-V MCU, used as the input selector on the GL.iNet Comet RM4PE
+	  ("Comet X") 4-port KVM. Selects the active HDMI input over I2C and
+	  routes the USB peripheral path (RS2274 mux + per-port GPIOs) to
+	  follow it, exposing GL's sysfs control ABI.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called gsv2705.
+
 config VIDEO_GSV1127X
 	tristate "GScoolink GSV1127X HDMI to MIPI CSI-2 bridge"
 	depends on VIDEO_DEV && I2C
