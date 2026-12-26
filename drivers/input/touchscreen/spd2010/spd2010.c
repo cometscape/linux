@@ -5159,6 +5159,15 @@ static void ssl_boot_work(struct work_struct *work)
     input_abs_set_max(input, ABS_MT_POSITION_X, ftdev->ftconfig->max_x);
     input_abs_set_max(input, ABS_MT_POSITION_Y, ftdev->ftconfig->max_y);
     input_abs_set_max(input, ABS_MT_PRESSURE, ftdev->ftconfig->max_weight);
+    /*
+     * ABS_X/ABS_Y/ABS_PRESSURE were mirrored from the ABS_MT_* axes at
+     * register time (INPUT_MT_DIRECT), when the controller had not yet
+     * reported its resolution (max was 0). Update them now so libinput does
+     * not reject the device for having min == max on ABS_X / ABS_PRESSURE.
+     */
+    input_abs_set_max(input, ABS_X, ftdev->ftconfig->max_x);
+    input_abs_set_max(input, ABS_Y, ftdev->ftconfig->max_y);
+    input_abs_set_max(input, ABS_PRESSURE, ftdev->ftconfig->max_weight);
     ssl_info_msg("controller started after %d retries (%dx%d)",
                  ftdev->boot_tries + 1, ftdev->ftconfig->max_x,
                  ftdev->ftconfig->max_y);
@@ -5648,9 +5657,15 @@ ssl_hw_init();
     ssl_dbg_msg("max_weight : %d", ftdev->ftconfig->max_weight);
 
 #if (LINUX_VERSION_CODE > KERNEL_VERSION(3, 7, 0))
-    input_mt_init_slots(misc_dev->input_dev, MAX_POINT_NUMBER, 0);
+    /*
+     * INPUT_MT_DIRECT: advertise BTN_TOUCH and mirror the ABS_MT_POSITION_X/Y
+     * ranges onto ABS_X/ABS_Y so userspace (udev/libinput) classifies this as
+     * a touchscreen. The real resolution is applied post-boot once the
+     * controller has reported it (see ssl_boot_work()).
+     */
+    input_mt_init_slots(misc_dev->input_dev, MAX_POINT_NUMBER, INPUT_MT_DIRECT);
 #else
-    input_mt_init_slots(misc_dev->input_dev, MAX_POINT_NUMBER); 
+    input_mt_init_slots(misc_dev->input_dev, MAX_POINT_NUMBER);
 #endif
 
     err = input_register_device(misc_dev->input_dev);

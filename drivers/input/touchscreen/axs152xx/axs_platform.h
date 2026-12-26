@@ -72,6 +72,7 @@
 
 #include <linux/regulator/consumer.h>
 #include <linux/input/mt.h>
+#include <linux/input/touchscreen.h>
 #include <linux/spi/spi.h>
 #include <linux/vmalloc.h>
 

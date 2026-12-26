@@ -240,18 +240,33 @@ static int axs_input_init(struct axs_ts_data *ts_data)
     set_bit(ABS_MT_POSITION_X, input_dev->absbit);
     set_bit(ABS_MT_POSITION_Y, input_dev->absbit);
 #if AXS_MT_PROTOCOL_B_EN
-    set_bit(BTN_TOOL_FINGER, input_dev->keybit);
+    /*
+     * Direct touchscreen. Do NOT set BTN_TOOL_FINGER: it is a touchpad
+     * signal that makes userspace (udev/libinput) classify this panel as a
+     * touchpad instead of a touchscreen.
+     */
     set_bit(INPUT_PROP_DIRECT, input_dev->propbit);
-    input_mt_init_slots(input_dev, AXS_MAX_TOUCH_NUMBER, INPUT_MT_DIRECT);
 #else
     input_set_abs_params(input_dev, ABS_MT_TRACKING_ID, 0, (AXS_MAX_TOUCH_NUMBER - 1), 0, 0);
 #endif
 
+    /* Fallback ranges; overridden by DT touchscreen-size-x/y if present. */
     input_set_abs_params(input_dev, ABS_MT_POSITION_X, 0, SCREEN_MAX_X, 0, 0);
     input_set_abs_params(input_dev, ABS_MT_POSITION_Y, 0, SCREEN_MAX_Y, 0, 0);
     input_set_abs_params(input_dev, ABS_MT_TOUCH_MAJOR, 0, 0xFF, 0, 0);
 #if AXS_REPORT_PRESSURE_EN
     input_set_abs_params(input_dev, ABS_MT_PRESSURE, 0, 0xFF, 0, 0);
+#endif
+
+    touchscreen_parse_properties(input_dev, true, NULL);
+
+#if AXS_MT_PROTOCOL_B_EN
+    /*
+     * Must run AFTER the ABS_MT_POSITION_X/Y ranges are final: with
+     * INPUT_MT_DIRECT the MT core copies those ranges into ABS_X/ABS_Y, and
+     * libinput rejects a device whose ABS_X has min == max.
+     */
+    input_mt_init_slots(input_dev, AXS_MAX_TOUCH_NUMBER, INPUT_MT_DIRECT);
 #endif
 
 #ifdef HAVE_TOUCH_KEY

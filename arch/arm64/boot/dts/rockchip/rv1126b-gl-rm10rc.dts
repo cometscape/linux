@@ -137,6 +137,8 @@
 		interrupt-gpios = <&gpio6 RK_PA2 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&touch_int>;
+		touchscreen-size-x = <172>;
+		touchscreen-size-y = <640>;
 	};
 };
 
