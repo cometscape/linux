@@ -6234,6 +6234,19 @@ static int rkcif_queue_setup(struct vb2_queue *queue,
 	cif_fmt = stream->cif_fmt_out;
 	in_fmt = stream->cif_fmt_in;
 
+	/*
+	 * cif_fmt_out/cif_fmt_in are only populated by VIDIOC_S_FMT. A
+	 * VIDIOC_REQBUFS issued before any format is set would otherwise
+	 * dereference a NULL cif_fmt here (->mplanes), oopsing the kernel
+	 * from userspace. Reject it cleanly instead.
+	 */
+	if (!cif_fmt || !in_fmt) {
+		v4l2_err(&dev->v4l2_dev,
+			 "%s: pixel format not set; use VIDIOC_S_FMT before REQBUFS\n",
+			 __func__);
+		return -EINVAL;
+	}
+
 	*num_planes = cif_fmt->mplanes;
 
 	if (stream->crop_enable)
