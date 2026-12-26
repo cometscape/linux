@@ -15,6 +15,12 @@ struct lt86102sxe_priv {
     bool hpd_status;
     bool hdmi_out_status;
     int irq;
+
+    /* V4L2 subdev exposing the source-facing EDID via VIDIOC_G/S_EDID */
+    struct v4l2_device v4l2_dev;
+    struct v4l2_subdev sd;
+    struct media_pad pad;
+    u8 edid[2 * 128];
 };
 
 static ssize_t version_show(struct device *dev,
@@ -127,6 +133,38 @@ static int lt86102sxe_write_edid_block(struct i2c_client *client, const u8 *bloc
 	return ret < 0 ? ret : 0;
 }
 
+/* Pulse the source-facing HPD low->high so the HDMI source re-reads EDID. */
+static void lt86102sxe_hpd_relatch(struct lt86102sxe_priv *priv)
+{
+	if (!priv->reset_gpio)
+		return;
+	gpiod_set_value_cansleep(priv->reset_gpio, 0);
+	msleep(12);
+	gpiod_set_value_cansleep(priv->reset_gpio, 1);
+}
+
+/* Write priv->edid (two 128-byte blocks) into the chip's EDID RAM. */
+static int lt86102sxe_program_edid(struct lt86102sxe_priv *priv)
+{
+	struct i2c_client *client = priv->client;
+	int ret;
+
+	ret = lt86102sxe_write_reg(client, 0xff, 0x60);		/* page */
+	if (!ret)
+		ret = lt86102sxe_write_reg(client, 0x66, 0x07);	/* EDID write enable */
+	if (!ret)
+		ret = lt86102sxe_write_reg(client, 0x65, 0x00);	/* block 0 offset */
+	if (!ret)
+		ret = lt86102sxe_write_edid_block(client, &priv->edid[0]);
+	if (!ret)
+		ret = lt86102sxe_write_reg(client, 0x65, 0x80);	/* block 1 offset */
+	if (!ret)
+		ret = lt86102sxe_write_edid_block(client, &priv->edid[128]);
+	if (!ret)
+		ret = lt86102sxe_write_reg(client, 0x66, 0x04);	/* EDID write done: re-enable read-serving to the source */
+	return ret;
+}
+
 static int lt86102sxe_configure(struct lt86102sxe_priv *priv)
 {
 	struct i2c_client *client = priv->client;
@@ -153,13 +191,13 @@ static int lt86102sxe_configure(struct lt86102sxe_priv *priv)
 		goto err;
 
 	/* EDID: block 0 at offset 0x00, block 1 at offset 0x80 (reg 0x65). */
-	ret = lt86102sxe_write_edid_block(client, &lt86102sxe_edid[0]);
+	ret = lt86102sxe_write_edid_block(client, &priv->edid[0]);
 	if (ret)
 		goto err;
 	ret = lt86102sxe_write_reg(client, 0x65, 0x80);
 	if (ret)
 		goto err;
-	ret = lt86102sxe_write_edid_block(client, &lt86102sxe_edid[128]);
+	ret = lt86102sxe_write_edid_block(client, &priv->edid[128]);
 	if (ret)
 		goto err;
 
@@ -169,11 +207,7 @@ static int lt86102sxe_configure(struct lt86102sxe_priv *priv)
 		goto err;
 
 	/* Final re-latch pulse so the source picks up the freshly-written EDID. */
-	if (priv->reset_gpio) {
-		gpiod_set_value_cansleep(priv->reset_gpio, 0);
-		msleep(12);
-		gpiod_set_value_cansleep(priv->reset_gpio, 1);
-	}
+	lt86102sxe_hpd_relatch(priv);
 
 	priv->hdmi_out_status = true;
 	dev_info(dev, "LT86102SXE configured (%zu+%zu regs + 256B EDID)\n",
@@ -183,6 +217,124 @@ static int lt86102sxe_configure(struct lt86102sxe_priv *priv)
 err:
 	dev_err(dev, "LT86102SXE i2c config failed: %d\n", ret);
 	return ret;
+}
+
+/*
+ * V4L2 EDID interface.
+ *
+ * The splitter owns the EDID the HDMI *source* reads, so userspace (kvmd)
+ * drives the policy via the standard VIDIOC_G/S_EDID ioctls on this subdev's
+ * node: S_EDID to override (e.g. force a resolution) or to re-apply a display's
+ * EDID for "inherit" mode, G_EDID to read back the current EDID. G_EDID returns
+ * the driver's cached copy (the chip's EDID RAM is write-oriented).
+ */
+static int lt86102sxe_get_edid(struct v4l2_subdev *sd, struct v4l2_edid *edid)
+{
+	struct lt86102sxe_priv *priv =
+		container_of(sd, struct lt86102sxe_priv, sd);
+
+	if (edid->pad != 0)
+		return -EINVAL;
+	if (edid->start_block == 0 && edid->blocks == 0) {
+		edid->blocks = 2;	/* query: number of blocks available */
+		return 0;
+	}
+	if (edid->start_block >= 2)
+		return -EINVAL;
+	if (edid->start_block + edid->blocks > 2)
+		edid->blocks = 2 - edid->start_block;
+	memcpy(edid->edid, &priv->edid[edid->start_block * 128],
+	       edid->blocks * 128);
+	return 0;
+}
+
+static int lt86102sxe_set_edid(struct v4l2_subdev *sd, struct v4l2_edid *edid)
+{
+	struct lt86102sxe_priv *priv =
+		container_of(sd, struct lt86102sxe_priv, sd);
+	int ret;
+
+	if (edid->pad != 0 || edid->start_block != 0)
+		return -EINVAL;
+	if (edid->blocks > 2) {
+		edid->blocks = 2;	/* report our limit to userspace */
+		return -E2BIG;
+	}
+	if (edid->blocks == 0) {
+		/* Disable: drop HPD so the source sees an unplug. */
+		if (priv->reset_gpio)
+			gpiod_set_value_cansleep(priv->reset_gpio, 0);
+		return 0;
+	}
+
+	/* Chip RAM is two blocks; zero-pad a single-block EDID. */
+	memset(priv->edid, 0, sizeof(priv->edid));
+	memcpy(priv->edid, edid->edid, edid->blocks * 128);
+
+	ret = lt86102sxe_program_edid(priv);
+	if (ret)
+		return ret;
+	lt86102sxe_hpd_relatch(priv);
+	return 0;
+}
+
+static const struct v4l2_subdev_pad_ops lt86102sxe_pad_ops = {
+	.get_edid = lt86102sxe_get_edid,
+	.set_edid = lt86102sxe_set_edid,
+};
+
+static const struct v4l2_subdev_ops lt86102sxe_subdev_ops = {
+	.pad = &lt86102sxe_pad_ops,
+};
+
+static int lt86102sxe_register_subdev(struct lt86102sxe_priv *priv)
+{
+	struct i2c_client *client = priv->client;
+	struct v4l2_subdev *sd = &priv->sd;
+	int ret;
+
+	ret = v4l2_device_register(&client->dev, &priv->v4l2_dev);
+	if (ret)
+		return ret;
+
+	v4l2_subdev_init(sd, &lt86102sxe_subdev_ops);
+	sd->dev = &client->dev;
+	sd->owner = THIS_MODULE;
+	v4l2_set_subdevdata(sd, client);
+	sd->flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
+	snprintf(sd->name, sizeof(sd->name), "lt86102sxe %s",
+		 dev_name(&client->dev));
+
+	priv->pad.flags = MEDIA_PAD_FL_SINK;
+	sd->entity.function = MEDIA_ENT_F_IF_VID_DECODER;
+	ret = media_entity_pads_init(&sd->entity, 1, &priv->pad);
+	if (ret)
+		goto err_dev;
+
+	ret = v4l2_device_register_subdev(&priv->v4l2_dev, sd);
+	if (ret)
+		goto err_entity;
+
+	ret = v4l2_device_register_subdev_nodes(&priv->v4l2_dev);
+	if (ret)
+		goto err_subdev;
+
+	return 0;
+
+err_subdev:
+	v4l2_device_unregister_subdev(sd);
+err_entity:
+	media_entity_cleanup(&sd->entity);
+err_dev:
+	v4l2_device_unregister(&priv->v4l2_dev);
+	return ret;
+}
+
+static void lt86102sxe_unregister_subdev(struct lt86102sxe_priv *priv)
+{
+	v4l2_device_unregister_subdev(&priv->sd);
+	media_entity_cleanup(&priv->sd.entity);
+	v4l2_device_unregister(&priv->v4l2_dev);
 }
 
 static void trigger_uevent(struct i2c_client *client, bool connected) {
@@ -311,8 +463,23 @@ static int lt86102sxe_probe(struct i2c_client *client)
         return ret;
     }
 
-    /* Program the splitter so it actually routes video (RE'd from stock). */
+    /*
+     * Always seed a valid default (1080p) EDID and program the splitter at
+     * probe, regardless of whether a sink is attached to the HDMI loop-out.
+     * We own the source-facing EDID, so the HDMI source always sees a usable
+     * EDID and capture works even with nothing plugged into the output.
+     * Userspace "inherit" policy (copying an attached display's EDID) layers
+     * on top via S_EDID; it must fall back to this default when no sink is
+     * present rather than leaving the source-facing EDID cleared.
+     * (RE'd from the stock userspace tool.)
+     */
+    memcpy(priv->edid, lt86102sxe_edid, sizeof(priv->edid));
     lt86102sxe_configure(priv);
+
+    /* Expose the source-facing EDID over V4L2 (VIDIOC_G/S_EDID). */
+    ret = lt86102sxe_register_subdev(priv);
+    if (ret)
+        dev_err(dev, "Failed to register EDID subdev: %d\n", ret);
 
     // 初始化延迟工作队列
     INIT_DELAYED_WORK(&priv->dwork, lt86102sxe_hotplug_work_func);
@@ -363,6 +530,8 @@ static void lt86102sxe_remove(struct i2c_client *client)
 {
     struct lt86102sxe_priv *priv = i2c_get_clientdata(client);
     struct device *dev = &client->dev;
+
+    lt86102sxe_unregister_subdev(priv);
 
     cancel_delayed_work_sync(&priv->dwork);
 

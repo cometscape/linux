@@ -11,6 +11,9 @@
 #include <linux/slab.h>
 #include <linux/kobject.h>
 #include <linux/pm_runtime.h>
+#include <media/v4l2-device.h>
+#include <media/v4l2-subdev.h>
+#include <media/media-entity.h>
 
 #define DRIVER_NAME "lt86102sxe"
 
