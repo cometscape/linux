@@ -70,6 +70,7 @@
 		vcc18-supply = <&vcc1v8_lt86102>;
 		vcc33-supply = <&vcc3v3_lt86102>;
 		hotplug-gpios = <&gpio4 RK_PA6 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio4 RK_PA7 GPIO_ACTIVE_HIGH>;
 	};
 };
 

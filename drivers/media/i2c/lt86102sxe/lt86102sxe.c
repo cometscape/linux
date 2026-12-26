@@ -1,10 +1,12 @@
 #include "lt86102sxe.h"
+#include "lt86102sxe_regs.h"
 
 #define LT86102SXE_VERSION "v1.0.4"
 
 struct lt86102sxe_priv {
     struct i2c_client *client;
     struct gpio_desc *hotplug_gpio;
+    struct gpio_desc *reset_gpio;
     struct gpio_desc *pwdn_gpio;
     struct regulator *vcc1v8; // 添加电源管理
     struct regulator *vcc3v3; // 添加电源管理
@@ -80,6 +82,107 @@ static void lt86102sxe_power(struct i2c_client *client, int on)
 	} else {
 		pm_runtime_put(&client->dev);
 	}
+}
+
+/*
+ * HDMI splitter bring-up over I2C.
+ *
+ * Reverse-engineered from the stock userspace tool (/usr/sbin/lt86102sxe_setup)
+ * by logging its i2c traffic on an RM10 (2026-12-26). Without this the chip
+ * powers up in a default state that routes no video to either output, so HDMI
+ * capture (and the loop-out) stay dark. Register/EDID tables live in
+ * lt86102sxe_regs.h; reg 0xff selects a page (0x60/0x70).
+ */
+static int lt86102sxe_write_reg(struct i2c_client *client, u8 reg, u8 val)
+{
+	u8 buf[2] = { reg, val };
+	int ret = i2c_master_send(client, buf, sizeof(buf));
+
+	return ret < 0 ? ret : 0;
+}
+
+static int lt86102sxe_write_table(struct i2c_client *client,
+				  const struct lt86102sxe_reg *tbl, size_t n)
+{
+	size_t i;
+	int ret;
+
+	for (i = 0; i < n; i++) {
+		ret = lt86102sxe_write_reg(client, tbl[i].reg, tbl[i].val);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/* Write one 128-byte EDID block to the chip's EDID RAM (reg base 0x60, auto-inc). */
+static int lt86102sxe_write_edid_block(struct i2c_client *client, const u8 *block)
+{
+	u8 buf[1 + 128];
+	int ret;
+
+	buf[0] = 0x60;
+	memcpy(&buf[1], block, 128);
+	ret = i2c_master_send(client, buf, sizeof(buf));
+	return ret < 0 ? ret : 0;
+}
+
+static int lt86102sxe_configure(struct lt86102sxe_priv *priv)
+{
+	struct i2c_client *client = priv->client;
+	struct device *dev = &client->dev;
+	int ret;
+
+	/*
+	 * gpio136/PA7 control line (reset/HPD-gate): held low while we (re)write
+	 * the config, raised so the HDMI source re-reads the EDID. Timing mirrors
+	 * the stock tool's observed sequence.
+	 */
+	if (priv->reset_gpio) {
+		gpiod_set_value_cansleep(priv->reset_gpio, 1);
+		usleep_range(1000, 2000);
+		gpiod_set_value_cansleep(priv->reset_gpio, 0);	/* assert */
+		msleep(110);
+		gpiod_set_value_cansleep(priv->reset_gpio, 1);	/* release */
+		usleep_range(5000, 8000);
+	}
+
+	ret = lt86102sxe_write_table(client, lt86102sxe_init_pre,
+				     ARRAY_SIZE(lt86102sxe_init_pre));
+	if (ret)
+		goto err;
+
+	/* EDID: block 0 at offset 0x00, block 1 at offset 0x80 (reg 0x65). */
+	ret = lt86102sxe_write_edid_block(client, &lt86102sxe_edid[0]);
+	if (ret)
+		goto err;
+	ret = lt86102sxe_write_reg(client, 0x65, 0x80);
+	if (ret)
+		goto err;
+	ret = lt86102sxe_write_edid_block(client, &lt86102sxe_edid[128]);
+	if (ret)
+		goto err;
+
+	ret = lt86102sxe_write_table(client, lt86102sxe_init_post,
+				     ARRAY_SIZE(lt86102sxe_init_post));
+	if (ret)
+		goto err;
+
+	/* Final re-latch pulse so the source picks up the freshly-written EDID. */
+	if (priv->reset_gpio) {
+		gpiod_set_value_cansleep(priv->reset_gpio, 0);
+		msleep(12);
+		gpiod_set_value_cansleep(priv->reset_gpio, 1);
+	}
+
+	priv->hdmi_out_status = true;
+	dev_info(dev, "LT86102SXE configured (%zu+%zu regs + 256B EDID)\n",
+		 ARRAY_SIZE(lt86102sxe_init_pre), ARRAY_SIZE(lt86102sxe_init_post));
+	return 0;
+
+err:
+	dev_err(dev, "LT86102SXE i2c config failed: %d\n", ret);
+	return ret;
 }
 
 static void trigger_uevent(struct i2c_client *client, bool connected) {
@@ -199,6 +302,17 @@ static int lt86102sxe_probe(struct i2c_client *client)
         dev_err(dev, "Failed to get hotplug GPIO: %d\n", ret);
         return ret;
     }
+
+    /* reset/HPD-gate control line (gpio4 PA7); optional for boards without it */
+    priv->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
+    if (IS_ERR(priv->reset_gpio)) {
+        ret = PTR_ERR(priv->reset_gpio);
+        dev_err(dev, "Failed to get reset GPIO: %d\n", ret);
+        return ret;
+    }
+
+    /* Program the splitter so it actually routes video (RE'd from stock). */
+    lt86102sxe_configure(priv);
 
     // 初始化延迟工作队列
     INIT_DELAYED_WORK(&priv->dwork, lt86102sxe_hotplug_work_func);
