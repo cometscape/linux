@@ -101,6 +101,7 @@ struct gsv1127x_state {
 	u32 module_index;
 	u32 audio_sampling_rate;
     u8 firmware_version[2]; /* 存储固件版本号*/
+	u8 edid[256];		/* cached source-facing EDID (last written) */
 };
 
 static const struct v4l2_dv_timings_cap gsv1127x_timings_cap = {
@@ -294,6 +295,106 @@ static u8 i2c_rd8(struct v4l2_subdev *sd, u16 reg)
 static void i2c_wr8(struct v4l2_subdev *sd, u16 reg, u8 val)
 {
 	i2c_wr(sd, reg, &val, 1);
+}
+
+/*
+ * Generic default EDID presented to the HDMI *source*.
+ *
+ * The GSV1127X has no persistent EDID: a source sees nothing to read until one
+ * is loaded, so the driver programs this at probe (GL's stock firmware instead
+ * loads one from userspace every boot with its out-of-tree gsv1127x_upgrade
+ * tool; our userland ships no such tool). Independently generated from the
+ * VESA E-EDID spec by drivers/media/i2c/lt86102sxe/gen_default_edid.py (shared
+ * with the lt86102sxe driver, whose source-facing EDID is identical) so it
+ * carries no third-party blob or trademark: manufacturer "LNX", monitor name
+ * "KVM", preferred 1080p60 with 1080p50 + 720p60 fallbacks, HDMI VSDB + basic
+ * LPCM audio.
+ */
+static const u8 comet_default_edid[256] = {
+	0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x31, 0xd8, 0x01, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x24, 0x01, 0x03, 0x80, 0x00, 0x00, 0x78,
+	0x02, 0xee, 0x91, 0xa3, 0x54, 0x4c, 0x99, 0x26, 0x0f, 0x50, 0x54, 0x21,
+	0x08, 0x00, 0xd1, 0xc0, 0x81, 0xc0, 0x81, 0x80, 0x95, 0x00, 0x01, 0x01,
+	0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x02, 0x3a, 0x80, 0x18, 0x71, 0x38,
+	0x2d, 0x40, 0x58, 0x2c, 0x45, 0x00, 0x08, 0x22, 0x21, 0x00, 0x00, 0x1e,
+	0x02, 0x3a, 0x80, 0xd0, 0x72, 0x38, 0x2d, 0x40, 0x10, 0x2c, 0x45, 0x80,
+	0x08, 0x22, 0x21, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0xfd, 0x00, 0x18,
+	0x4b, 0x0f, 0x51, 0x12, 0x00, 0x0a, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
+	0x00, 0x00, 0x00, 0xfc, 0x00, 0x4b, 0x56, 0x4d, 0x0a, 0x20, 0x20, 0x20,
+	0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x01, 0x33, 0x02, 0x03, 0x13, 0x41,
+	0x44, 0x90, 0x1f, 0x04, 0x03, 0x23, 0x09, 0x07, 0x07, 0x65, 0x03, 0x0c,
+	0x00, 0x10, 0x00, 0x01, 0x1d, 0x00, 0x72, 0x51, 0xd0, 0x1e, 0x20, 0x6e,
+	0x28, 0x55, 0x00, 0x08, 0x22, 0x21, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0xac,
+};
+
+/*
+ * EDID programming for the source-facing (HDMI-RX) port. Sequence reverse-
+ * engineered from the stock gsv1127x_upgrade -e tool (i2c trace, all to the
+ * chip address; reg 0xFF = page select): identify on page 0x3c, then per
+ * 64-byte block write a load-command (0x90+n) to page 0x19, push 64 bytes to
+ * the EDID-RAM page 0x40, and poll page 0x19 until it reads GSV_EDID_ACK;
+ * finish with 0x98/0x01/0x00, which commits the EDID and pulses HPD so the
+ * source re-reads it. Block 0 is bracketed by 0x90 (enter / commit); blocks
+ * 1..3 are data-then-commit. This mirrors the tool's byte sequence exactly.
+ */
+#define GSV_PAGE_CHIPID		0x3c
+#define GSV_EDID_CMD		0x19
+#define GSV_EDID_RAM		0x40
+#define GSV_EDID_ACK		0x02
+#define GSV_EDID_FINALIZE	0x98
+
+static int gsv1127x_edid_wait_ack(struct v4l2_subdev *sd)
+{
+	int i;
+
+	/* stock polls a handful of times; the busy value echoes the command */
+	for (i = 0; i < 50; i++) {
+		if (i2c_rd8(sd, GSV_EDID_CMD) == GSV_EDID_ACK)
+			return 0;
+		usleep_range(2000, 3000);
+	}
+	v4l2_warn(sd, "EDID block load did not ack\n");
+	return -ETIMEDOUT;
+}
+
+static void gsv1127x_write_edid(struct v4l2_subdev *sd, const u8 *edid)
+{
+	int n;
+
+	/* identify (matches the stock tool's opening transaction) */
+	i2c_rd8(sd, GSV_PAGE_CHIPID);
+
+	/* block 0: 0x90 enters EDID-write mode, data, 0x90 commits block 0 */
+	i2c_wr8(sd, GSV_EDID_CMD, 0x90);
+	i2c_wr(sd, GSV_EDID_RAM, (u8 *)&edid[0], 64);
+	i2c_wr8(sd, GSV_EDID_CMD, 0x90);
+	gsv1127x_edid_wait_ack(sd);
+
+	/* blocks 1..3: data then commit (0x91/0x92/0x93) */
+	for (n = 1; n < 4; n++) {
+		i2c_wr(sd, GSV_EDID_RAM, (u8 *)&edid[n * 64], 64);
+		i2c_wr8(sd, GSV_EDID_CMD, 0x90 + n);
+		gsv1127x_edid_wait_ack(sd);
+	}
+
+	/* commit + HPD pulse so the source re-reads the new EDID */
+	i2c_wr8(sd, GSV_EDID_CMD, GSV_EDID_FINALIZE);
+	i2c_wr8(sd, GSV_EDID_CMD, 0x01);
+	i2c_wr8(sd, GSV_EDID_CMD, 0x00);
+}
+
+static void gsv1127x_program_default_edid(struct gsv1127x_state *gsv1127x)
+{
+	memcpy(gsv1127x->edid, comet_default_edid, sizeof(gsv1127x->edid));
+	gsv1127x_write_edid(&gsv1127x->sd, gsv1127x->edid);
 }
 
 static ssize_t set_conversion_gain_status(struct device *dev,
@@ -1354,6 +1455,76 @@ static const struct v4l2_subdev_video_ops gsv1127x_video_ops = {
 	.s_stream = gsv1127x_s_stream,
 };
 
+/*
+ * Source-facing EDID over V4L2 (VIDIOC_G/S_EDID). The driver programs a
+ * generic default at probe so capture works with no userspace tool; userspace
+ * (kvmd) can override it here (force a resolution, or mirror a display's EDID)
+ * or read it back. The chip's EDID RAM is write-oriented, so G_EDID returns
+ * the cached copy.
+ */
+static int gsv1127x_get_edid(struct v4l2_subdev *sd, struct v4l2_edid *edid)
+{
+	struct gsv1127x_state *gsv1127x = to_state(sd);
+
+	if (edid->pad != 0)
+		return -EINVAL;
+	if (edid->start_block == 0 && edid->blocks == 0) {
+		edid->blocks = 2;	/* query: report how many blocks exist */
+		return 0;
+	}
+	if (edid->start_block >= 2)
+		return -EINVAL;
+	if (edid->start_block + edid->blocks > 2)
+		edid->blocks = 2 - edid->start_block;
+	memcpy(edid->edid, &gsv1127x->edid[edid->start_block * 128],
+	       edid->blocks * 128);
+	return 0;
+}
+
+static int gsv1127x_set_edid(struct v4l2_subdev *sd, struct v4l2_edid *edid)
+{
+	struct gsv1127x_state *gsv1127x = to_state(sd);
+	bool polling = !gsv1127x->i2c_client->irq;
+	bool was_pending = false;
+
+	if (edid->pad != 0 || edid->start_block != 0)
+		return -EINVAL;
+	if (edid->blocks > 2) {
+		edid->blocks = 2;	/* report our limit to userspace */
+		return -E2BIG;
+	}
+	if (edid->blocks == 0)
+		return -EINVAL;		/* no HPD-disable path; refuse empty */
+
+	/* two-block chip RAM; zero-pad a single-block EDID */
+	memset(gsv1127x->edid, 0, sizeof(gsv1127x->edid));
+	memcpy(gsv1127x->edid, edid->edid, edid->blocks * 128);
+
+	/*
+	 * Pause the input-lock poll so it can't interleave i2c with the paged
+	 * EDID write (the in-kernel equivalent of stock userspace clearing
+	 * poll_interval_enable). The finalize pulses HPD, so the poll re-detects
+	 * the format once restarted.
+	 */
+	if (polling) {
+		was_pending = timer_pending(&gsv1127x->timer);
+		if (was_pending)
+			timer_delete_sync(&gsv1127x->timer);
+		flush_work(&gsv1127x->work_i2c_poll);
+	}
+
+	mutex_lock(&gsv1127x->confctl_mutex);
+	gsv1127x_write_edid(sd, gsv1127x->edid);
+	mutex_unlock(&gsv1127x->confctl_mutex);
+
+	if (polling && was_pending) {
+		gsv1127x->timer.expires = jiffies +
+				msecs_to_jiffies(POLL_INTERVAL_MS);
+		add_timer(&gsv1127x->timer);
+	}
+	return 0;
+}
+
 static const struct v4l2_subdev_pad_ops gsv1127x_pad_ops = {
 	.enum_mbus_code = gsv1127x_enum_mbus_code,
 	.enum_frame_size = gsv1127x_enum_frame_sizes,
@@ -1367,6 +1538,8 @@ static const struct v4l2_subdev_pad_ops gsv1127x_pad_ops = {
 	.enum_dv_timings = gsv1127x_enum_dv_timings,
 	.dv_timings_cap = gsv1127x_dv_timings_cap,
 	.get_mbus_config = gsv1127x_g_mbus_config,
+	.get_edid = gsv1127x_get_edid,
+	.set_edid = gsv1127x_set_edid,
 };
 
 static const struct v4l2_subdev_ops gsv1127x_ops = {
@@ -1678,6 +1851,14 @@ static int gsv1127x_probe(struct i2c_client *client)
 	// 		gsv1127x_delayed_work_enable_hotplug);
 	// INIT_DELAYED_WORK(&gsv1127x->delayed_work_res_change,
 	// 		gsv1127x_delayed_work_res_change);
+
+	/*
+	 * Load the default EDID now, before the detection poll starts, so a
+	 * source attached at boot has something to read and capture can lock
+	 * with no userspace help. The chip is already responding (chip-id and
+	 * firmware reads above succeeded).
+	 */
+	gsv1127x_program_default_edid(gsv1127x);
 
 	if (gsv1127x->i2c_client->irq) {
 		v4l2_dbg(1, debug, sd, "cfg gsv1127x irq!\n");
