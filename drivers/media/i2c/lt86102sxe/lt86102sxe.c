@@ -21,6 +21,12 @@ struct lt86102sxe_priv {
     struct v4l2_subdev sd;
     struct media_pad pad;
     u8 edid[2 * 128];
+
+    /* Input-lock monitor: enable the output path once HDMI-IN locks. */
+    struct delayed_work lock_work;
+    struct mutex i2c_lock;	/* serialises paged register access */
+    bool output_locked;		/* post-lock output-enable applied */
+    u8 last_clk[4];		/* last input-clock (p60 0x35-38) for format-change detect */
 };
 
 static ssize_t version_show(struct device *dev,
@@ -165,6 +171,89 @@ static int lt86102sxe_program_edid(struct lt86102sxe_priv *priv)
 	return ret;
 }
 
+/* Read n bytes starting at reg on the given page. */
+static int lt86102sxe_read(struct i2c_client *client, u8 page, u8 reg,
+			   u8 *buf, int n)
+{
+	u8 pg[2] = { 0xff, page };
+	int ret;
+
+	ret = i2c_master_send(client, pg, sizeof(pg));
+	if (ret < 0)
+		return ret;
+	ret = i2c_master_send(client, &reg, 1);
+	if (ret < 0)
+		return ret;
+	ret = i2c_master_recv(client, buf, n);
+	return ret < 0 ? ret : 0;
+}
+
+/*
+ * Output-enable sequence applied AFTER the HDMI input locks. The stock
+ * userspace daemon only enables the splitter's output path (to the capture
+ * bridge and the loop-out) once it polls a non-zero input clock; without this
+ * the chip is configured but routes no video to either output. Values are
+ * reverse-engineered from the stock tool's I2C trace on a 1080p input.
+ *
+ * NOTE: the p70 0x28/0x29/0x2a PLL values are for a ~1080p input clock; other
+ * input rates may need different values (the stock tool recomputes them). This
+ * covers the common 1080p source; extend per-mode if needed.
+ */
+static const struct lt86102sxe_reg lt86102sxe_output_enable[] = {
+	{ 0xff, 0x60 }, { 0x97, 0x5b }, { 0xa7, 0x3b }, { 0xc7, 0x3b },
+	{ 0xff, 0x70 }, { 0x28, 0x31 }, { 0x29, 0x18 }, { 0x2a, 0x03 },
+			{ 0x2d, 0x00 }, { 0x2e, 0x00 }, { 0x2f, 0x00 },
+			{ 0x26, 0x08 }, { 0x26, 0x88 },	/* output enable strobe */
+	{ 0xff, 0x60 }, { 0x0b, 0xdf },
+};
+
+/*
+ * Poll the input-clock registers (p60 0x35-0x38) and (re)enable the output path
+ * whenever the input timing starts or changes. The same output-enable block
+ * works across all tested input rates (720p..1440p); the chip just needs it
+ * re-applied each time the input FORMAT changes, otherwise the output stays
+ * configured for the previous resolution and the downstream (capture bridge +
+ * loop-out) sees no signal. A format change keeps the clock non-zero (no
+ * unlock edge), so we track the clock VALUE, not just lock/no-lock. Matches the
+ * stock daemon, which polls (a source mode-switch or reboot keeps HPD asserted,
+ * so no hotplug IRQ fires) and reconfigures on "vtotal change".
+ */
+static void lt86102sxe_lock_work(struct work_struct *work)
+{
+	struct lt86102sxe_priv *priv =
+		container_of(to_delayed_work(work), struct lt86102sxe_priv, lock_work);
+	u8 clk[4];
+	bool locked = false, changed;
+
+	mutex_lock(&priv->i2c_lock);
+	if (lt86102sxe_read(priv->client, 0x60, 0x35, clk, sizeof(clk)) == 0) {
+		locked = clk[0] || clk[1] || clk[2] || clk[3];
+		changed = memcmp(clk, priv->last_clk, sizeof(clk)) != 0;
+
+		if (locked && (!priv->output_locked || changed)) {
+			if (!lt86102sxe_write_table(priv->client,
+						    lt86102sxe_output_enable,
+						    ARRAY_SIZE(lt86102sxe_output_enable))) {
+				dev_info(&priv->client->dev,
+					 "HDMI input %s (clk %02x %02x %02x %02x); output path enabled\n",
+					 priv->output_locked ? "format changed" : "locked",
+					 clk[0], clk[1], clk[2], clk[3]);
+				priv->output_locked = true;
+				memcpy(priv->last_clk, clk, sizeof(clk));
+			}
+		} else if (!locked && priv->output_locked) {
+			priv->output_locked = false;
+			memset(priv->last_clk, 0, sizeof(priv->last_clk));
+			dev_info(&priv->client->dev,
+				 "HDMI input lost; will re-enable output on next lock\n");
+		}
+	}
+	mutex_unlock(&priv->i2c_lock);
+
+	schedule_delayed_work(&priv->lock_work,
+			      msecs_to_jiffies(locked ? 1000 : 500));
+}
+
 static int lt86102sxe_configure(struct lt86102sxe_priv *priv)
 {
 	struct i2c_client *client = priv->client;
@@ -209,6 +298,8 @@ static int lt86102sxe_configure(struct lt86102sxe_priv *priv)
 	/* Final re-latch pulse so the source picks up the freshly-written EDID. */
 	lt86102sxe_hpd_relatch(priv);
 
+	/* Pre-lock config restored; let the poll re-enable the output on lock. */
+	priv->output_locked = false;
 	priv->hdmi_out_status = true;
 	dev_info(dev, "LT86102SXE configured (%zu+%zu regs + 256B EDID)\n",
 		 ARRAY_SIZE(lt86102sxe_init_pre), ARRAY_SIZE(lt86102sxe_init_post));
@@ -271,11 +362,16 @@ static int lt86102sxe_set_edid(struct v4l2_subdev *sd, struct v4l2_edid *edid)
 	memset(priv->edid, 0, sizeof(priv->edid));
 	memcpy(priv->edid, edid->edid, edid->blocks * 128);
 
+	/* Serialise paged I2C against the input-lock poll work. */
+	mutex_lock(&priv->i2c_lock);
 	ret = lt86102sxe_program_edid(priv);
-	if (ret)
-		return ret;
-	lt86102sxe_hpd_relatch(priv);
-	return 0;
+	if (!ret) {
+		lt86102sxe_hpd_relatch(priv);
+		/* HPD cycle re-locks the input; re-enable the output then. */
+		priv->output_locked = false;
+	}
+	mutex_unlock(&priv->i2c_lock);
+	return ret;
 }
 
 static const struct v4l2_subdev_pad_ops lt86102sxe_pad_ops = {
@@ -473,6 +569,7 @@ static int lt86102sxe_probe(struct i2c_client *client)
      * present rather than leaving the source-facing EDID cleared.
      * (RE'd from the stock userspace tool.)
      */
+    mutex_init(&priv->i2c_lock);
     memcpy(priv->edid, lt86102sxe_edid, sizeof(priv->edid));
     lt86102sxe_configure(priv);
 
@@ -483,6 +580,10 @@ static int lt86102sxe_probe(struct i2c_client *client)
 
     // 初始化延迟工作队列
     INIT_DELAYED_WORK(&priv->dwork, lt86102sxe_hotplug_work_func);
+
+    /* Monitor for HDMI-IN lock and enable the output path when it locks. */
+    INIT_DELAYED_WORK(&priv->lock_work, lt86102sxe_lock_work);
+    schedule_delayed_work(&priv->lock_work, msecs_to_jiffies(500));
 
     hotplug = gpiod_get_value(priv->hotplug_gpio);
     dev_info(dev, "hotplug Status: %s[%d]\n",
@@ -533,7 +634,9 @@ static void lt86102sxe_remove(struct i2c_client *client)
 
     lt86102sxe_unregister_subdev(priv);
 
+    cancel_delayed_work_sync(&priv->lock_work);
     cancel_delayed_work_sync(&priv->dwork);
+    mutex_destroy(&priv->i2c_lock);
 
     device_remove_file(dev, &dev_attr_version);
 
