@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * GL.iNet Comet X (RM4PE): a four-port PoE KVM.  Like the RM10RC it uses a
+ * GScoolink GSV1127X HDMI to CSI-2 bridge in place of the LT6911C and the
+ * HDMI loop-through, and a 172x640 MIPI DSI panel with an AXS15205
+ * touchscreen.  Ahead of the capture bridge sits a GScoolink GSV2705 4:1
+ * HDMI switch (which also drives the board's USB multiplexer); there is no
+ * cellular modem.  The capture bridge's power rails are on different GPIOs
+ * than the RM10RC.  All GPIO assignments here were taken from the stock
+ * device tree.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/input/input.h>
+#include "rv1126b-gl-comet.dtsi"
+
+/*
+ * The GSV1127X driver switches the bridge's 3.3 V and 1.2 V rails itself,
+ * on the GPIOs the LT6911C boards use for their bridge regulators.
+ */
+/delete-node/ &lt6911;
+/delete-node/ &vcc1v2_lt6911;
+/delete-node/ &vcc3v3_lt6911;
+
+/ {
+	model = "GL.iNet Comet (RM4PE)";
+	compatible = "glinet,rm4pe", "rockchip,rv1126b";
+
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pwm1_4ch_1 0 25000 0>;
+		brightness-levels = <0 255>;
+		num-interpolated-steps = <255>;
+		default-brightness-level = <200>;
+	};
+
+};
+
+/*
+ * Side button (gpio5 PD4). The base dtsi binds this pin as the KEY_RESTART reset
+ * button; on the 4-port RM4PE it is instead the input-source switch, read from
+ * evdev by comet-panel to cycle the GSV2705 channel. Re-purpose the SAME base
+ * gpio-keys button (do NOT add a second node on the same gpio — that would make
+ * one of the two -EBUSY on the shared line); only the code and label change, so
+ * KEY_SWITCHVIDEOMODE (no OpenWrt button handler) reaches the panel while
+ * reboot/factory-reset move into the panel UI. Single-target models keep
+ * KEY_RESTART.
+ */
+&key_restart {
+	label = "KEY_SWITCH";
+	linux,code = <KEY_SWITCHVIDEOMODE>;
+};
+
+&i2c1 {
+	gsv1127x: gsv1127x@58 {
+		compatible = "GScoolink,gsv1127x";
+		reg = <0x58>;
+		clocks = <&cru CLK_MIPI1_OUT2IO>;
+		clock-names = "xvclk";
+		reset-gpios = <&gpio4 RK_PA2 GPIO_ACTIVE_LOW>;
+		pwdn-gpios = <&gpio0 RK_PD1 GPIO_ACTIVE_HIGH>;	/* 3.3 V */
+		pwdnn-gpios = <&gpio4 RK_PA3 GPIO_ACTIVE_HIGH>;	/* 1.2 V */
+		pinctrl-names = "rockchip,camera_default";
+		pinctrl-0 = <&cam_clk0_pins>;
+		rockchip,camera-module-index = <0>;
+		rockchip,camera-module-facing = "front";
+		rockchip,camera-module-name = "CMK-OT1607-FV1";
+		rockchip,camera-module-lens-name = "M12-40IRC-4MP-F16";
+
+		port {
+			gsv_out0: endpoint {
+				direction = "output";
+				remote-endpoint = <&csi2_dphy0_input>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+};
+
+&csi2_dphy0_input {
+	remote-endpoint = <&gsv_out0>;
+};
+
+/*
+ * The GSV2705 4:1 HDMI switch feeds the GSV1127X capture bridge.  It is an
+ * I2C-controlled part with no CSI link of its own; the driver also drives
+ * the board's USB host/OTG multiplexer and hubs through these GPIOs.  All
+ * GPIOs are optional in the driver, so this node is safe even before the
+ * switch is brought up.
+ */
+&i2c3 {
+	status = "okay";
+
+	gsv2705: gsv2705@58 {
+		compatible = "GScoolink,gsv2705";
+		reg = <0x58>;
+		reset-gpios = <&gpio4 RK_PB1 GPIO_ACTIVE_LOW>;
+		pwdn-gpios = <&gpio0 RK_PC7 GPIO_ACTIVE_HIGH>;
+		pwdnn-gpios = <&gpio0 RK_PD0 GPIO_ACTIVE_HIGH>;
+		hdmi_en-gpios = <&gpio4 RK_PB0 GPIO_ACTIVE_HIGH>;
+		oe-gpios = <&gpio3 RK_PB4 GPIO_ACTIVE_LOW>;
+		sel-gpios = <&gpio3 RK_PB6 GPIO_ACTIVE_HIGH>,
+			    <&gpio3 RK_PB5 GPIO_ACTIVE_HIGH>;
+		usb_otg_detect-gpios = <&gpio3 RK_PB1 GPIO_ACTIVE_HIGH>,
+				       <&gpio3 RK_PA6 GPIO_ACTIVE_HIGH>,
+				       <&gpio3 RK_PA5 GPIO_ACTIVE_HIGH>,
+				       <&gpio3 RK_PA1 GPIO_ACTIVE_HIGH>;
+		usb_host-gpios = <&gpio3 RK_PB2 GPIO_ACTIVE_HIGH>,
+				 <&gpio3 RK_PB0 GPIO_ACTIVE_HIGH>,
+				 <&gpio3 RK_PA7 GPIO_ACTIVE_HIGH>,
+				 <&gpio3 RK_PA4 GPIO_ACTIVE_HIGH>;
+		usb_local_host-gpios = <&gpio3 RK_PA0 GPIO_ACTIVE_HIGH>,
+				       <&gpio3 RK_PB7 GPIO_ACTIVE_HIGH>;
+		usb_host_hub_reset-gpios = <&gpio3 RK_PA2 GPIO_ACTIVE_LOW>;
+		usb_otg_hub_reset-gpios = <&gpio3 RK_PA3 GPIO_ACTIVE_LOW>;
+	};
+};
+
+/* The USB host port's VBUS is switched by GPIO0_C0 here, GPIO0_C7 on the RM1PE */
+&vcc5v0_u2host {
+	gpio = <&gpio0 RK_PC0 GPIO_ACTIVE_HIGH>;
+};
+
+/*
+ * The HID/mass-storage gadget reaches the selected target through the RS2274
+ * USB mux, not a direct connection.  The single-target comet models force the
+ * dwc3 to peripheral-only (rv1126b-gl-comet.dtsi), but on the RM4PE that never
+ * gives the controller a VBUS/session event, so no target enumerates the
+ * gadget.  Re-override to the stock RM4PE config: OTG role with the usb2-phy as
+ * the VBUS/ID extcon, so a session is reported when the muxed target connects.
+ */
+&usb_drd_dwc3 {
+	dr_mode = "otg";
+	extcon = <&usb2phy>;
+};
+
+&display_subsystem {
+	status = "okay";
+};
+
+&dsi {
+	status = "okay";
+
+	panel@0 {
+		compatible = "glinet,rm10rc-panel";
+		reg = <0>;
+		backlight = <&backlight>;
+		power-supply = <&vcc_1v8>;
+		reset-gpios = <&gpio6 RK_PC0 GPIO_ACTIVE_LOW>;
+
+		port {
+			panel_in_dsi: endpoint {
+				remote-endpoint = <&dsi_out_panel>;
+			};
+		};
+	};
+};
+
+&dsi_dphy {
+	status = "okay";
+};
+
+&dsi_out {
+	dsi_out_panel: endpoint {
+		remote-endpoint = <&panel_in_dsi>;
+	};
+};
+
+&pwm1_4ch_1 {
+	status = "okay";
+};
+
+&vop {
+	status = "okay";
+};
+
+&i2c5 {
+	clock-frequency = <100000>;
+	status = "okay";
+
+	touchscreen@3b {
+		compatible = "axs15205,axs_ts";
+		reg = <0x3b>;
+		reset-gpios = <&gpio6 RK_PA7 GPIO_ACTIVE_LOW>;
+		interrupt-gpios = <&gpio6 RK_PA2 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_int>;
+		touchscreen-size-x = <172>;
+		touchscreen-size-y = <640>;
+		/* Panel is mounted rotated 90° (Slint SLINT_KMS_ROTATION=90);
+		 * rotate touch to match: swap axes + invert X.  If a flashed
+		 * unit comes up mirrored, this is the one thing to flip
+		 * (inverted-x <-> inverted-y, and comet-panel rotation 90<->270). */
+		touchscreen-swapped-x-y;
+		touchscreen-inverted-x;
+	};
+};
+
+&pinctrl {
+	touchscreen {
+		touch_int: touch-int {
+			rockchip,pins = <6 RK_PA2 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+};

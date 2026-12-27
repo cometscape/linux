@@ -208,6 +208,7 @@ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588s-rock-5c.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rv1126b-gl-rm10.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rv1126b-gl-rm10rc.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rv1126b-gl-rm1pe.dtb
+dtb-$(CONFIG_ARCH_ROCKCHIP) += rv1126b-gl-rm4pe.dtb
 
 # Overlay application tests
 #

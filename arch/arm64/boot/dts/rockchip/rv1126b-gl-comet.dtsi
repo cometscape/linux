@@ -228,10 +228,10 @@
 	 * OpenWrt's reset handler: a short press reboots, holding it for >=5 s
 	 * clears the overlay. Common to all RV1126B Comet boards.
 	 */
-	gpio-keys {
+	gpio_keys: gpio-keys {
 		compatible = "gpio-keys";
 
-		key-restart {
+		key_restart: key-restart {
 			label = "reset";
 			linux,code = <KEY_RESTART>;
 			gpios = <&gpio5 RK_PD4 GPIO_ACTIVE_LOW>;
