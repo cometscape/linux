@@ -5643,6 +5643,14 @@ ssl_hw_init();
         goto create_input_failed;
     }
     ftdev->input_dev = input;
+    /*
+     * Parent the input device to the I2C client. GL's driver left it
+     * unparented (showed up under /devices/virtual/input), which made
+     * input->dev.parent NULL; touchscreen_parse_properties() dereferences
+     * that parent to read the DT node and would oops. This also lets it
+     * find touchscreen-swapped-x-y / -inverted-* on the controller node.
+     */
+    input->dev.parent = dev;
     /* GL's driver pointed phys at a buffer on probe's stack */
     phys = devm_kasprintf(dev, GFP_KERNEL, "%s/input1", dev_name(dev));
     if (!phys) {
