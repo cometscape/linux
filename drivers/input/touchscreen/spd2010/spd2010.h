@@ -10,6 +10,7 @@
 
 #include <linux/semaphore.h>
 #include <linux/version.h>
+#include <linux/input/touchscreen.h>	/* struct touchscreen_properties */
 
 #define DRIVER_VRESION "2.3"
 
@@ -708,6 +709,8 @@ struct ssl_device {
 	int boot_tries;
 	bool boot_pending;
 	struct input_dev *input_dev;
+	struct touchscreen_properties prop;	/* DT swap/invert (panel rotation) */
+	bool ts_parsed;			/* prop parsed + axes set (once) */
 	struct i2c_client *client;
 	struct atc260x_dev *atc260x;
 	struct spd2010_data *ftdata;

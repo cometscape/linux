@@ -134,6 +134,11 @@
 		interrupt-gpios = <&gpio6 RK_PA2 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&touch_int>;
+		/* Panel is mounted rotated 270° (Slint SLINT_KMS_ROTATION=270);
+		 * rotate touch to match: swap axes + invert Y. Axis ranges come
+		 * from the controller at boot, so no touchscreen-size-* here. */
+		touchscreen-swapped-x-y;
+		touchscreen-inverted-y;
 	};
 };
 

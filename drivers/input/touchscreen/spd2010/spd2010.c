@@ -3651,8 +3651,8 @@ static int ssl_touch_down_up(int id, int xpos, int ypos,
         input_mt_slot(misc_dev->input_dev, id);
         input_mt_report_slot_state(misc_dev->input_dev,
             MT_TOOL_FINGER, true);
-        input_report_abs(misc_dev->input_dev, ABS_MT_POSITION_X, xpos);
-        input_report_abs(misc_dev->input_dev, ABS_MT_POSITION_Y, ypos);
+        touchscreen_report_pos(misc_dev->input_dev, &misc_dev->prop,
+            xpos, ypos, true);
         input_report_abs(misc_dev->input_dev, ABS_MT_WIDTH_MAJOR,
             width);
         input_report_abs(misc_dev->input_dev, ABS_MT_PRESSURE, width);
@@ -3660,8 +3660,8 @@ static int ssl_touch_down_up(int id, int xpos, int ypos,
             width);
 #else
         input_report_abs(misc_dev->input_dev, ABS_MT_TOUCH_MAJOR, 1);
-        input_report_abs(misc_dev->input_dev, ABS_MT_POSITION_X, xpos);
-        input_report_abs(misc_dev->input_dev, ABS_MT_POSITION_Y, ypos);
+        touchscreen_report_pos(misc_dev->input_dev, &misc_dev->prop,
+            xpos, ypos, true);
         input_report_abs(misc_dev->input_dev, ABS_MT_WIDTH_MAJOR,
             width);
         input_report_abs(misc_dev->input_dev, ABS_MT_PRESSURE, width);
@@ -5156,21 +5156,32 @@ static void ssl_boot_work(struct work_struct *work)
         return;
     }
 
-    input_abs_set_max(input, ABS_MT_POSITION_X, ftdev->ftconfig->max_x);
-    input_abs_set_max(input, ABS_MT_POSITION_Y, ftdev->ftconfig->max_y);
-    input_abs_set_max(input, ABS_MT_PRESSURE, ftdev->ftconfig->max_weight);
-    /*
-     * ABS_X/ABS_Y/ABS_PRESSURE were mirrored from the ABS_MT_* axes at
-     * register time (INPUT_MT_DIRECT), when the controller had not yet
-     * reported its resolution (max was 0). Update them now so libinput does
-     * not reject the device for having min == max on ABS_X / ABS_PRESSURE.
-     */
-    input_abs_set_max(input, ABS_X, ftdev->ftconfig->max_x);
-    input_abs_set_max(input, ABS_Y, ftdev->ftconfig->max_y);
-    input_abs_set_max(input, ABS_PRESSURE, ftdev->ftconfig->max_weight);
-    ssl_info_msg("controller started after %d retries (%dx%d)",
-                 ftdev->boot_tries + 1, ftdev->ftconfig->max_x,
-                 ftdev->ftconfig->max_y);
+    if (!ftdev->ts_parsed) {
+        input_abs_set_max(input, ABS_MT_POSITION_X, ftdev->ftconfig->max_x);
+        input_abs_set_max(input, ABS_MT_POSITION_Y, ftdev->ftconfig->max_y);
+        input_abs_set_max(input, ABS_MT_PRESSURE, ftdev->ftconfig->max_weight);
+        /*
+         * ABS_X/ABS_Y/ABS_PRESSURE were mirrored from the ABS_MT_* axes at
+         * register time (INPUT_MT_DIRECT), when the controller had not yet
+         * reported its resolution (max was 0). Update them now so libinput
+         * does not reject the device for min == max on ABS_X / ABS_PRESSURE.
+         */
+        input_abs_set_max(input, ABS_X, ftdev->ftconfig->max_x);
+        input_abs_set_max(input, ABS_Y, ftdev->ftconfig->max_y);
+        input_abs_set_max(input, ABS_PRESSURE, ftdev->ftconfig->max_weight);
+        /*
+         * Panel is mounted rotated 270° (Slint SLINT_KMS_ROTATION=270).
+         * Parse touchscreen-swapped-x-y / -inverted-* from DT; with the MT
+         * ranges now valid this also swaps ABS_MT_POSITION_X/Y. Reports then
+         * go through touchscreen_report_pos(). Once only: a second parse
+         * would swap the ranges back.
+         */
+        touchscreen_parse_properties(input, true, &ftdev->prop);
+        ftdev->ts_parsed = true;
+        ssl_info_msg("controller started after %d retries (%dx%d)",
+                     ftdev->boot_tries + 1, ftdev->ftconfig->max_x,
+                     ftdev->ftconfig->max_y);
+    }
 }
 
 static int ssl_boot_sequence(struct ssl_device *ftdev)

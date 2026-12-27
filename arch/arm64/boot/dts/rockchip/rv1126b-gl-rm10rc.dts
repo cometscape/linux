@@ -139,6 +139,10 @@
 		pinctrl-0 = <&touch_int>;
 		touchscreen-size-x = <172>;
 		touchscreen-size-y = <640>;
+		/* Panel is mounted rotated 90° (Slint SLINT_KMS_ROTATION=90);
+		 * rotate touch to match: swap axes + invert X. */
+		touchscreen-swapped-x-y;
+		touchscreen-inverted-x;
 	};
 };
 

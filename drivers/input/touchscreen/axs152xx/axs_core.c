@@ -258,7 +258,7 @@ static int axs_input_init(struct axs_ts_data *ts_data)
     input_set_abs_params(input_dev, ABS_MT_PRESSURE, 0, 0xFF, 0, 0);
 #endif
 
-    touchscreen_parse_properties(input_dev, true, NULL);
+    touchscreen_parse_properties(input_dev, true, &ts_data->prop);
 
 #if AXS_MT_PROTOCOL_B_EN
     /*
@@ -582,8 +582,8 @@ static int axs_input_report_b(struct axs_ts_data *data)
                 events[i].area = 0x09;
             }
             input_report_abs(data->input_dev, ABS_MT_TOUCH_MAJOR, events[i].area);
-            input_report_abs(data->input_dev, ABS_MT_POSITION_X, events[i].x);
-            input_report_abs(data->input_dev, ABS_MT_POSITION_Y, events[i].y);
+            touchscreen_report_pos(data->input_dev, &data->prop,
+                                   events[i].x, events[i].y, true);
 
             touchs |= BIT(events[i].id);
             data->touchs |= BIT(events[i].id);
@@ -675,8 +675,8 @@ static int axs_input_report_a(struct axs_ts_data *data)
             }
             input_report_abs(data->input_dev, ABS_MT_TOUCH_MAJOR, events[i].area);
 
-            input_report_abs(data->input_dev, ABS_MT_POSITION_X, events[i].x);
-            input_report_abs(data->input_dev, ABS_MT_POSITION_Y, events[i].y);
+            touchscreen_report_pos(data->input_dev, &data->prop,
+                                   events[i].x, events[i].y, true);
 
             input_mt_sync(data->input_dev);
 

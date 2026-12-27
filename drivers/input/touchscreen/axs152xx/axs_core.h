@@ -132,6 +132,7 @@ struct axs_ts_data
     struct spi_device *spi;
     struct device *dev;
     struct input_dev    *input_dev;
+    struct touchscreen_properties prop;	/* DT size/swap/invert (panel rotation) */
     struct axs_ts_platform_data *pdata;
     struct workqueue_struct *ts_workqueue;
     struct work_struct fwupg_work;
