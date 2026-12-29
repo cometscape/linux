@@ -219,6 +219,36 @@
 	vmmc-supply = <&vcc3v3_sys>;
 	vqmmc-supply = <&vcc_1v8>;
 	status = "okay";
+
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/*
+	 * A/B firmware slots for root-on-FIT (fitblk) -- see the matching
+	 * node in rv1126b-gl-comet.dtsi for the full rationale. The eMMC card
+	 * binds to an "mmc-card" child of the controller whose reg == 0, and
+	 * the "partitions" container must live under THAT card node (not the
+	 * controller) for mmc_blk_get_partitions_node() to find it and attach
+	 * the per-partition of_node that fitblk matches /chosen/rootdisk to.
+	 * "gpt-partitions" lets block/partitions/efi match the firmware_a/b GPT
+	 * partitions by partname, without overriding the on-disk GPT.
+	 */
+	card@0 {
+		compatible = "mmc-card";
+		reg = <0>;
+
+		partitions {
+			compatible = "gpt-partitions";
+
+			firmware_a: block-partition-firmware-a {
+				partname = "firmware_a";
+			};
+
+			firmware_b: block-partition-firmware-b {
+				partname = "firmware_b";
+			};
+		};
+	};
 };
 
 &gmac {

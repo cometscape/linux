@@ -275,6 +275,44 @@
 	no-sdio;
 	non-removable;
 	status = "okay";
+
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/*
+	 * A/B firmware slots for root-on-FIT (fitblk).
+	 *
+	 * The eMMC card binds to an "mmc-card" child of this controller whose
+	 * reg == 0 (mmc core: mmc_of_find_child_device() -> card->dev.of_node),
+	 * and the eMMC disk's of_node is the "partitions" child of THAT card
+	 * node (mmc_blk_get_partitions_node). So the partitions container must
+	 * live under card@0, not directly under the controller. "gpt-partitions"
+	 * then lets block/partitions/efi match each on-disk GPT partition to a
+	 * child here by partname/uuid WITHOUT overriding the on-disk GPT (the
+	 * whole-disk layout and first-boot media-grow stay authoritative).
+	 *
+	 * U-Boot sets /chosen/rootdisk to the phandle of the slot it booted
+	 * (firmware_a or firmware_b) plus /chosen/u-boot,version; fitblk then
+	 * exposes that slot's squashfs sub-image as the rootfs. The dtb is
+	 * identical in both slots, so the active slot is chosen at runtime by
+	 * U-Boot, never baked here.
+	 */
+	card@0 {
+		compatible = "mmc-card";
+		reg = <0>;
+
+		partitions {
+			compatible = "gpt-partitions";
+
+			firmware_a: block-partition-firmware-a {
+				partname = "firmware_a";
+			};
+
+			firmware_b: block-partition-firmware-b {
+				partname = "firmware_b";
+			};
+		};
+	};
 };
 
 &gmac {
