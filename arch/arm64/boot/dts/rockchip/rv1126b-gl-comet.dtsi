@@ -507,6 +507,8 @@
 };
 
 &usb2phy_otg {
+	/* the gadget is set up at boot, often before a target is connected */
+	rockchip,dis-u2-susphy;
 	status = "okay";
 };
 
