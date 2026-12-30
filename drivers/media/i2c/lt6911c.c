@@ -467,7 +467,7 @@ static int lt6911c_get_detected_timings(struct v4l2_subdev *sd,
 	u32 hbp, hs, hfp, vbp, vs, vfp;
 	u32 pixel_clock, fps, halt_pix_clk;
 	u8 clk_h, clk_m, clk_l;
-	u8 value, val_h, val_l;
+	u8 value, val_h, val_l, fm_sel;
 
 	memset(timings, 0, sizeof(struct v4l2_dv_timings));
 
@@ -488,11 +488,18 @@ static int lt6911c_get_detected_timings(struct v4l2_subdev *sd,
 		v4l2_dbg(1, debug, sd, "0xD211 is %x -> no signal\n", value);
 		return -EINVAL;
 	}
+	/*
+	 * The MCU uses the frequency meter too. If it resumes with the meter
+	 * on our clock, it may take the input for lost about 0.5 s later and
+	 * drop the MIPI output while it locks again, so put its clock back.
+	 */
+	fm_sel = i2c_rd8(sd, FM_CLK_SEL);
 	i2c_wr8(sd, FM_CLK_SEL, AD_HALF_PIX_CLK);
 	mdelay(10);
 	clk_h = i2c_rd8(sd, FREQ_METER_H);
 	clk_m = i2c_rd8(sd, FREQ_METER_M);
 	clk_l = i2c_rd8(sd, FREQ_METER_L);
+	i2c_wr8(sd, FM_CLK_SEL, fm_sel);
 	halt_pix_clk = (((clk_h & 0xf) << 16) | (clk_m << 8) | clk_l);
 	pixel_clock = halt_pix_clk * 2 * 1000;
 
