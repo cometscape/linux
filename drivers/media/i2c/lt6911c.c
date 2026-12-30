@@ -113,6 +113,34 @@ MODULE_PARM_DESC(self_irq_ms, "ignore resolution edges this long after a timing 
 #define ENABLE_STREAM		0xbf
 #define DISABLE_STREAM		0xbe
 
+/*
+ * The bridge boots from SPI flash, which its I2C interface can access while
+ * the MCU is halted. The flash also holds the bridge firmware (from 0) and an
+ * HDCP key (0x006000): only ever erase or program the EDID's own sector.
+ */
+#define FLASH_EDID_ADDR		0x018000
+#define FLASH_PAGE_SIZE		16
+#define FLASH_CTL		0x805a
+#define FLASH_CTL_IDLE		0x80
+#define FLASH_CTL_ERASE		0x81
+#define FLASH_CTL_WREN		0x84
+#define FLASH_CTL_WRDI		0x88
+#define FLASH_CTL_COMMIT	0x90
+#define FLASH_CTL_FIFO		0xa0
+#define FLASH_CTL_RD		0x02	/* or'ed in throughout a read */
+#define FLASH_CFG		0x8058
+#define FLASH_WDATA		0x8059
+#define FLASH_ADDR_H		0x805b
+#define FLASH_ADDR_M		0x805c
+#define FLASH_ADDR_L		0x805d
+#define FLASH_LEN		0x805e
+#define FLASH_RDATA		0x805f
+#define FLASH_FIFO_RST		0x9002
+
+#define EDID_BLOCK_SIZE		128
+#define EDID_NUM_BLOCKS		2
+#define EDID_SIZE		(EDID_NUM_BLOCKS * EDID_BLOCK_SIZE)
+
 #define LT6911C_NAME			"LT6911C"
 
 struct lt6911c_state {
@@ -124,6 +152,10 @@ struct lt6911c_state {
 	struct mutex confctl_mutex;
 	/* Held across each I2C_EN_REG enable ... disable window. */
 	struct mutex i2c_en_lock;
+	/* These three are protected by confctl_mutex. */
+	bool streaming;
+	bool edid_valid;		/* edid[] holds what the flash holds */
+	u8 edid[EDID_SIZE];
 	bool attrs_added;
 	struct v4l2_ctrl *detect_tx_5v_ctrl;
 	struct v4l2_ctrl *audio_sampling_rate_ctrl;
@@ -233,6 +265,7 @@ static const struct lt6911c_mode supported_modes[] = {
 
 static void lt6911c_format_change(struct v4l2_subdev *sd);
 static int lt6911c_s_ctrl_detect_tx_5v(struct v4l2_subdev *sd);
+static int lt6911c_reset(struct lt6911c_state *lt6911c);
 static int lt6911c_s_dv_timings(struct v4l2_subdev *sd, unsigned int pad,
 				struct v4l2_dv_timings *timings);
 
@@ -864,6 +897,11 @@ static int lt6911c_s_stream(struct v4l2_subdev *sd, int enable)
 {
 	struct lt6911c_state *lt6911c = to_state(sd);
 
+	/* Waits out an EDID access, which refuses to start while streaming. */
+	mutex_lock(&lt6911c->confctl_mutex);
+	lt6911c->streaming = enable;
+	mutex_unlock(&lt6911c->confctl_mutex);
+
 	enable_stream(sd, enable);
 
 	/*
@@ -1183,6 +1221,314 @@ static const struct v4l2_subdev_core_ops lt6911c_core_ops = {
 #endif
 };
 
+/*
+ * Around a bridge reset or flash access: keep the resolution line (which
+ * floats while the bridge is off) and the detection work away from a chip that
+ * cannot answer, then look again once it has re-locked.
+ */
+static void lt6911c_pause_detection(struct lt6911c_state *lt6911c)
+{
+	if (lt6911c->res_irq_requested)
+		disable_irq(lt6911c->res_irq);
+	cancel_delayed_work_sync(&lt6911c->delayed_work_res_change);
+}
+
+static void lt6911c_resume_detection(struct lt6911c_state *lt6911c)
+{
+	if (lt6911c->res_irq_requested) {
+		enable_irq(lt6911c->res_irq);
+		schedule_delayed_work(&lt6911c->delayed_work_res_change, HZ);
+	}
+}
+
+/*
+ * Access to the bridge's flash. Unlike elsewhere in the driver every transfer
+ * is checked, as an erase or program command following a lost address write
+ * could hit the bridge firmware. After an error the rest are skipped.
+ */
+static void lt6911c_flash_wr(struct lt6911c_state *lt6911c, u16 reg, u8 val,
+			     int *err)
+{
+	struct i2c_client *client = lt6911c->i2c_client;
+	u8 bank[2] = { 0xff, reg >> 8 };
+	u8 data[2] = { reg & 0xff, val };
+	struct i2c_msg msgs[2] = {
+		{ .addr = client->addr, .len = 2, .buf = bank },
+		{ .addr = client->addr, .len = 2, .buf = data },
+	};
+	int ret;
+
+	if (*err)
+		return;
+	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
+	if (ret != ARRAY_SIZE(msgs))
+		*err = ret < 0 ? ret : -EIO;
+}
+
+static u8 lt6911c_flash_rd(struct lt6911c_state *lt6911c, u16 reg, int *err)
+{
+	struct i2c_client *client = lt6911c->i2c_client;
+	u8 bank[2] = { 0xff, reg >> 8 };
+	u8 addr = reg & 0xff, val = 0;
+	struct i2c_msg msgs[3] = {
+		{ .addr = client->addr, .len = 2, .buf = bank },
+		{ .addr = client->addr, .len = 1, .buf = &addr },
+		{ .addr = client->addr, .flags = I2C_M_RD, .len = 1, .buf = &val },
+	};
+	int ret;
+
+	if (*err)
+		return 0;
+	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
+	if (ret != ARRAY_SIZE(msgs))
+		*err = ret < 0 ? ret : -EIO;
+	return val;
+}
+
+/* Issue a flash command: the bits in cmd are pulsed. */
+static void lt6911c_flash_cmd(struct lt6911c_state *lt6911c, u8 cmd, int *err)
+{
+	lt6911c_flash_wr(lt6911c, FLASH_CTL, cmd, err);
+	usleep_range(1000, 1500);
+	lt6911c_flash_wr(lt6911c, FLASH_CTL,
+			 FLASH_CTL_IDLE | (cmd & FLASH_CTL_RD), err);
+}
+
+/* Set the address within the EDID, and check that the bridge has it. */
+static void lt6911c_flash_edid_addr(struct lt6911c_state *lt6911c,
+				    unsigned int offset, int *err)
+{
+	u32 addr = FLASH_EDID_ADDR + offset;
+	u32 val;
+
+	lt6911c_flash_wr(lt6911c, FLASH_ADDR_H, addr >> 16, err);
+	lt6911c_flash_wr(lt6911c, FLASH_ADDR_M, addr >> 8, err);
+	lt6911c_flash_wr(lt6911c, FLASH_ADDR_L, addr, err);
+
+	val = lt6911c_flash_rd(lt6911c, FLASH_ADDR_H, err) << 16;
+	val |= lt6911c_flash_rd(lt6911c, FLASH_ADDR_M, err) << 8;
+	val |= lt6911c_flash_rd(lt6911c, FLASH_ADDR_L, err);
+	if (!*err && val != addr) {
+		v4l2_err(&lt6911c->sd, "flash address reads 0x%06x, not 0x%06x\n",
+			 val, addr);
+		*err = -EIO;
+	}
+}
+
+static void lt6911c_flash_fifo_reset(struct lt6911c_state *lt6911c, int *err)
+{
+	lt6911c_flash_wr(lt6911c, FLASH_FIFO_RST, 0xdf, err);
+	usleep_range(1000, 1500);
+	lt6911c_flash_wr(lt6911c, FLASH_FIFO_RST, 0xff, err);
+}
+
+/* The bridge's MCU must be halted for these two, see I2C_EN_REG. */
+static int lt6911c_flash_read_edid(struct lt6911c_state *lt6911c, u8 *edid)
+{
+	unsigned int page, i;
+	int err = 0;
+
+	lt6911c_flash_fifo_reset(lt6911c, &err);
+	lt6911c_flash_cmd(lt6911c, FLASH_CTL_WREN | FLASH_CTL_RD, &err);
+	for (page = 0; page < EDID_SIZE; page += FLASH_PAGE_SIZE) {
+		lt6911c_flash_wr(lt6911c, FLASH_LEN,
+				 0x60 | (FLASH_PAGE_SIZE - 1), &err);
+		lt6911c_flash_cmd(lt6911c, FLASH_CTL_FIFO | FLASH_CTL_RD, &err);
+		lt6911c_flash_edid_addr(lt6911c, page, &err);
+		lt6911c_flash_cmd(lt6911c, FLASH_CTL_COMMIT | FLASH_CTL_RD, &err);
+		lt6911c_flash_wr(lt6911c, FLASH_CFG, 0x01, &err);
+		for (i = 0; i < FLASH_PAGE_SIZE; i++)
+			edid[page + i] = lt6911c_flash_rd(lt6911c, FLASH_RDATA,
+							  &err);
+	}
+	lt6911c_flash_cmd(lt6911c, FLASH_CTL_WRDI | FLASH_CTL_RD, &err);
+
+	return err;
+}
+
+static int lt6911c_flash_write_edid(struct lt6911c_state *lt6911c,
+				    const u8 *edid)
+{
+	unsigned int page, i;
+	int err = 0;
+
+	lt6911c_flash_wr(lt6911c, FLASH_CTL, FLASH_CTL_IDLE, &err);
+	lt6911c_flash_wr(lt6911c, FLASH_LEN, 0xc0, &err);
+	lt6911c_flash_wr(lt6911c, FLASH_CFG, 0x00, &err);
+	lt6911c_flash_wr(lt6911c, FLASH_WDATA, 0x51, &err);
+	lt6911c_flash_cmd(lt6911c, FLASH_CTL_COMMIT, &err);
+
+	/* The address first: no write is enabled until it is known good. */
+	lt6911c_flash_edid_addr(lt6911c, 0, &err);
+	lt6911c_flash_cmd(lt6911c, FLASH_CTL_WREN, &err);
+	lt6911c_flash_edid_addr(lt6911c, 0, &err);
+	if (err)
+		return err;
+	lt6911c_flash_wr(lt6911c, FLASH_CTL, FLASH_CTL_ERASE, &err);
+	usleep_range(1000, 1500);
+	lt6911c_flash_wr(lt6911c, FLASH_CTL, 0x00, &err);
+	msleep(600);
+
+	for (page = 0; page < EDID_SIZE; page += FLASH_PAGE_SIZE) {
+		lt6911c_flash_fifo_reset(lt6911c, &err);
+		lt6911c_flash_cmd(lt6911c, FLASH_CTL_WREN, &err);
+		lt6911c_flash_wr(lt6911c, FLASH_LEN,
+				 0xe0 | (FLASH_PAGE_SIZE - 1), &err);
+		lt6911c_flash_cmd(lt6911c, FLASH_CTL_FIFO, &err);
+		lt6911c_flash_wr(lt6911c, FLASH_CFG, 0x01, &err);
+		for (i = 0; i < FLASH_PAGE_SIZE; i++)
+			lt6911c_flash_wr(lt6911c, FLASH_WDATA, edid[page + i],
+					 &err);
+		lt6911c_flash_edid_addr(lt6911c, page, &err);
+		lt6911c_flash_wr(lt6911c, FLASH_LEN, 0xe0, &err);
+		lt6911c_flash_cmd(lt6911c, FLASH_CTL_COMMIT, &err);
+		usleep_range(10000, 11000);
+	}
+	lt6911c_flash_cmd(lt6911c, FLASH_CTL_WRDI, &err);
+
+	return err;
+}
+
+/* Fill the cached copy from the flash. Called with confctl_mutex held. */
+static int lt6911c_load_edid(struct lt6911c_state *lt6911c)
+{
+	struct v4l2_subdev *sd = &lt6911c->sd;
+	int ret;
+
+	if (lt6911c->edid_valid)
+		return 0;
+	/* Halting the MCU for this long would break the stream. */
+	if (lt6911c->streaming)
+		return -EBUSY;
+
+	mutex_lock(&lt6911c->i2c_en_lock);
+	lt6911c_i2c_enable(sd);
+	ret = lt6911c_flash_read_edid(lt6911c, lt6911c->edid);
+	lt6911c_i2c_disable(sd);
+	mutex_unlock(&lt6911c->i2c_en_lock);
+
+	lt6911c->edid_valid = !ret;
+	return ret;
+}
+
+static int lt6911c_get_edid(struct v4l2_subdev *sd, struct v4l2_edid *edid)
+{
+	struct lt6911c_state *lt6911c = to_state(sd);
+	int ret;
+
+	if (edid->pad != 0)
+		return -EINVAL;
+	if (edid->start_block == 0 && edid->blocks == 0) {
+		edid->blocks = EDID_NUM_BLOCKS;	/* query */
+		return 0;
+	}
+	if (edid->start_block >= EDID_NUM_BLOCKS)
+		return -EINVAL;
+	if (edid->blocks > EDID_NUM_BLOCKS - edid->start_block)
+		edid->blocks = EDID_NUM_BLOCKS - edid->start_block;
+
+	mutex_lock(&lt6911c->confctl_mutex);
+	ret = lt6911c_load_edid(lt6911c);
+	if (!ret)
+		memcpy(edid->edid,
+		       lt6911c->edid + edid->start_block * EDID_BLOCK_SIZE,
+		       edid->blocks * EDID_BLOCK_SIZE);
+	mutex_unlock(&lt6911c->confctl_mutex);
+
+	return ret;
+}
+
+static bool lt6911c_edid_is_valid(const u8 *edid, unsigned int blocks)
+{
+	static const u8 header[] = {
+		0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00
+	};
+	unsigned int block, i;
+
+	/* byte 126 is the number of extension blocks */
+	if (memcmp(edid, header, sizeof(header)) || edid[126] != blocks - 1)
+		return false;
+
+	for (block = 0; block < blocks; block++) {
+		u8 sum = 0;
+
+		for (i = 0; i < EDID_BLOCK_SIZE; i++)
+			sum += edid[block * EDID_BLOCK_SIZE + i];
+		if (sum)
+			return false;
+	}
+	return true;
+}
+
+/*
+ * Store an EDID in the bridge's flash, where it survives a power cycle, and
+ * restart the bridge to have the source read it. The flash wears, so nothing
+ * is written when the EDID is there already.
+ */
+static int lt6911c_set_edid(struct v4l2_subdev *sd, struct v4l2_edid *edid)
+{
+	struct lt6911c_state *lt6911c = to_state(sd);
+	u8 *new, *check;
+	int ret, reset_ret, tries;
+
+	if (edid->pad != 0 || edid->start_block != 0)
+		return -EINVAL;
+	if (edid->blocks > EDID_NUM_BLOCKS) {
+		edid->blocks = EDID_NUM_BLOCKS;	/* our limit */
+		return -E2BIG;
+	}
+	/* no support for running without an EDID */
+	if (edid->blocks == 0 || !lt6911c_edid_is_valid(edid->edid, edid->blocks))
+		return -EINVAL;
+
+	new = kzalloc(2 * EDID_SIZE, GFP_KERNEL);
+	if (!new)
+		return -ENOMEM;
+	check = new + EDID_SIZE;
+	memcpy(new, edid->edid, edid->blocks * EDID_BLOCK_SIZE);
+
+	lt6911c_pause_detection(lt6911c);
+	mutex_lock(&lt6911c->confctl_mutex);
+
+	if (lt6911c->streaming) {
+		ret = -EBUSY;
+		goto unlock;
+	}
+	ret = lt6911c_load_edid(lt6911c);
+	if (ret || !memcmp(lt6911c->edid, new, EDID_SIZE))
+		goto unlock;
+
+	lt6911c->edid_valid = false;
+	mutex_lock(&lt6911c->i2c_en_lock);
+	lt6911c_i2c_enable(sd);
+	for (tries = 0; tries < 2; tries++) {
+		ret = lt6911c_flash_write_edid(lt6911c, new);
+		if (!ret)
+			ret = lt6911c_flash_read_edid(lt6911c, check);
+		if (!ret && memcmp(check, new, EDID_SIZE))
+			ret = -EIO;
+		if (!ret)
+			break;
+		v4l2_err(sd, "writing the EDID failed: %d\n", ret);
+	}
+	lt6911c_i2c_disable(sd);
+	mutex_unlock(&lt6911c->i2c_en_lock);
+
+	if (!ret) {
+		memcpy(lt6911c->edid, new, EDID_SIZE);
+		lt6911c->edid_valid = true;
+	}
+	reset_ret = lt6911c_reset(lt6911c);
+	if (!ret)
+		ret = reset_ret;
+unlock:
+	mutex_unlock(&lt6911c->confctl_mutex);
+	lt6911c_resume_detection(lt6911c);
+	kfree(new);
+
+	return ret;
+}
+
 static const struct v4l2_subdev_video_ops lt6911c_video_ops = {
 	.g_input_status = lt6911c_g_input_status,
 	.s_stream = lt6911c_s_stream,
@@ -1200,6 +1546,8 @@ static const struct v4l2_subdev_pad_ops lt6911c_pad_ops = {
 	.query_dv_timings = lt6911c_query_dv_timings,
 	.enum_dv_timings = lt6911c_enum_dv_timings,
 	.dv_timings_cap = lt6911c_dv_timings_cap,
+	.get_edid = lt6911c_get_edid,
+	.set_edid = lt6911c_set_edid,
 	.get_mbus_config = lt6911c_g_mbus_config,
 };
 
@@ -1627,23 +1975,12 @@ static ssize_t reset_store(struct device *dev, struct device_attribute *attr,
 	if (val != 1)
 		return count;
 
-	/*
-	 * The rails go down for two seconds: keep the resolution line (which
-	 * floats while the bridge is off) and the detection work away from a
-	 * chip that cannot answer, then look again once it has re-locked.
-	 */
-	if (lt6911c->res_irq_requested)
-		disable_irq(lt6911c->res_irq);
-	cancel_delayed_work_sync(&lt6911c->delayed_work_res_change);
-
+	lt6911c_pause_detection(lt6911c);
 	mutex_lock(&lt6911c->confctl_mutex);
 	ret = lt6911c_reset(lt6911c);
 	mutex_unlock(&lt6911c->confctl_mutex);
 
-	if (lt6911c->res_irq_requested) {
-		enable_irq(lt6911c->res_irq);
-		schedule_delayed_work(&lt6911c->delayed_work_res_change, HZ);
-	}
+	lt6911c_resume_detection(lt6911c);
 	return ret ? ret : count;
 }
 static DEVICE_ATTR_WO(reset);
