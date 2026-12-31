@@ -321,23 +321,27 @@ static u32 rkvenc_output_plane_size(struct rkvenc_ctx *ctx, unsigned int plane)
 	return plane == 0 ? bpl * h : bpl * h / 2;
 }
 
+static u32 rkvenc_coded_size(u32 fourcc, u32 width, u32 height)
+{
+	u32 aw = ALIGN(width, 16);
+	u32 ah = ALIGN(height, 16);
+
+	if (fourcc == V4L2_PIX_FMT_H264)
+		return min(aw / 16 * (ah / 16) * 400, width * height / 2) +
+		       RKVENC_HDR_MAX;
+	/*
+	 * The quality is fixed, so a JPEG frame has to fit whatever it holds.
+	 * Random black and white samples take 2.75 bytes per pixel at
+	 * quality 100.
+	 */
+	if (fourcc == V4L2_PIX_FMT_JPEG)
+		return aw * ah * 3 + RKVENC_HDR_MAX;
+	return width * height / 2 + RKVENC_HDR_MAX;
+}
+
 static u32 rkvenc_capture_size(struct rkvenc_ctx *ctx)
 {
-	if (ctx->codec == RKVENC_CODEC_H264) {
-		u32 mbw = ALIGN(ctx->width, 16) / 16;
-		u32 mbh = ALIGN(ctx->height, 16) / 16;
-
-		return min(mbw * mbh * 400, ctx->width * ctx->height / 2) +
-		       RKVENC_HDR_MAX;
-	}
-	/*
-	 * JPEG at a high quality factor can approach the uncompressed size;
-	 * size the buffer for the full 4:2:0 frame so the hardware never
-	 * overflows the bitstream ring (a too-small buffer yields 0 bytes).
-	 */
-	if (ctx->codec == RKVENC_CODEC_JPEG)
-		return ctx->width * ctx->height * 3 / 2 + RKVENC_HDR_MAX;
-	return ctx->width * ctx->height / 2 + RKVENC_HDR_MAX;
+	return rkvenc_coded_size(ctx->coded_fourcc, ctx->width, ctx->height);
 }
 
 /* ----------------------------------------------------------------------- */
@@ -1019,17 +1023,8 @@ static void rkvenc_try_fmt_vid_cap(struct rkvenc_ctx *ctx, struct v4l2_format *f
 	pix->num_planes = 1;
 	pix->plane_fmt[0].bytesperline = 0;
 
-	if (fmt->fourcc == V4L2_PIX_FMT_H264) {
-		u32 mbw = ALIGN(pix->width, 16) / 16;
-		u32 mbh = ALIGN(pix->height, 16) / 16;
-
-		pix->plane_fmt[0].sizeimage =
-			min(mbw * mbh * 400, pix->width * pix->height / 2) +
-			RKVENC_HDR_MAX;
-	} else {
-		pix->plane_fmt[0].sizeimage =
-			pix->width * pix->height / 2 + RKVENC_HDR_MAX;
-	}
+	pix->plane_fmt[0].sizeimage =
+		rkvenc_coded_size(fmt->fourcc, pix->width, pix->height);
 }
 
 static int rkvenc_try_fmt_vid_out_ioctl(struct file *file, void *priv,
