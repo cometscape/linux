@@ -139,7 +139,11 @@ static int lt86102sxe_write_edid_block(struct i2c_client *client, const u8 *bloc
 	return ret < 0 ? ret : 0;
 }
 
-/* Pulse the source-facing HPD low->high so the HDMI source re-reads EDID. */
+#define LT86102SXE_RX_HPD	0x47	/* page 0x60 */
+#define LT86102SXE_RX_HPD_ON	0x70
+#define LT86102SXE_RX_HPD_OFF	0x30
+
+/* Pulse the control line, as the stock tool does at the end of the setup. */
 static void lt86102sxe_hpd_relatch(struct lt86102sxe_priv *priv)
 {
 	if (!priv->reset_gpio)
@@ -147,6 +151,16 @@ static void lt86102sxe_hpd_relatch(struct lt86102sxe_priv *priv)
 	gpiod_set_value_cansleep(priv->reset_gpio, 0);
 	msleep(12);
 	gpiod_set_value_cansleep(priv->reset_gpio, 1);
+}
+
+/* Drive the hotplug signal to the HDMI source. Called with i2c_lock held. */
+static int lt86102sxe_set_hpd(struct lt86102sxe_priv *priv, bool on)
+{
+	int ret = lt86102sxe_write_reg(priv->client, 0xff, 0x60);	/* page */
+
+	return ret ?: lt86102sxe_write_reg(priv->client, LT86102SXE_RX_HPD,
+					   on ? LT86102SXE_RX_HPD_ON :
+						LT86102SXE_RX_HPD_OFF);
 }
 
 /* Write priv->edid (two 128-byte blocks) into the chip's EDID RAM. */
@@ -370,9 +384,10 @@ static int lt86102sxe_set_edid(struct v4l2_subdev *sd, struct v4l2_edid *edid)
 	}
 	if (edid->blocks == 0) {
 		/* Disable: drop HPD so the source sees an unplug. */
-		if (priv->reset_gpio)
-			gpiod_set_value_cansleep(priv->reset_gpio, 0);
-		return 0;
+		mutex_lock(&priv->i2c_lock);
+		ret = lt86102sxe_set_hpd(priv, false);
+		mutex_unlock(&priv->i2c_lock);
+		return ret;
 	}
 
 	/* Chip RAM is two blocks; zero-pad a single-block EDID. */
@@ -381,12 +396,15 @@ static int lt86102sxe_set_edid(struct v4l2_subdev *sd, struct v4l2_edid *edid)
 
 	/* Serialise paged I2C against the input-lock poll work. */
 	mutex_lock(&priv->i2c_lock);
-	ret = lt86102sxe_program_edid(priv);
-	if (!ret) {
-		lt86102sxe_hpd_relatch(priv);
-		/* HPD cycle re-locks the input; re-enable the output then. */
-		priv->output_locked = false;
-	}
+	ret = lt86102sxe_set_hpd(priv, false);
+	if (!ret)
+		ret = lt86102sxe_program_edid(priv);
+	/* A source may ignore HPD being low for less than 100 ms. */
+	msleep(150);
+	if (!ret)
+		ret = lt86102sxe_set_hpd(priv, true);
+	/* The input re-locks after this; enable the output again then. */
+	priv->output_locked = false;
 	mutex_unlock(&priv->i2c_lock);
 	return ret;
 }
