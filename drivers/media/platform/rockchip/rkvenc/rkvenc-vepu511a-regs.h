@@ -87,6 +87,12 @@
 #define VEPU511A_JPEG_ADR_SRC0			0x0420	/* luma */
 #define VEPU511A_JPEG_ADR_SRC1			0x0424	/* chroma */
 #define VEPU511A_JPEG_ADR_SRC2			0x0428
+/* Same fields as ENC_RSL, SRC_FILL, SRC_FMT and SRC_STRD0/1, JPEG only */
+#define VEPU511A_JPEG_ENC_RSL			0x0440
+#define VEPU511A_JPEG_SRC_FILL			0x0444
+#define VEPU511A_JPEG_SRC_FMT			0x0448
+#define VEPU511A_JPEG_SRC_STRD0			0x0464
+#define VEPU511A_JPEG_SRC_STRD1			0x0468
 /* SCL class: baseline-JPEG quant tables, 3 x 64 u16 (Y, Cb, Cr), two per
  * register, stored as the transposed reciprocal 0x8000 / q. */
 #define VEPU511A_JPEG_QTAB			0x2ca0

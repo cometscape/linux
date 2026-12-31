@@ -210,35 +210,24 @@ static void vepu511a_frame_patch(const struct rkvenc_frame *f, u32 *r)
  * captured JPEG image and overwrite geometry, the JPEG source/bitstream
  * addresses (a different register set from H.264), and the quant tables.
  *
- * Scope and known limitations (validated on RV1126B silicon, 2026-12-16):
- *  - Input is NV12 (4:2:0 semi-planar) only. The stock encoder always fed
- *    JPEG NV12 (the captured golden has SRC_FMT CFMT=0 with the chroma plane
- *    at +w*h), and in picture-format mode the core does NOT honor the UYVY
- *    SRC_FMT CFMT bit the way H.264 mode does on this same core: packed UYVY
- *    is then read as planar and comes out striped with a magenta cast. Do
- *    NOT point a UYVY 4:2:2 producer at this path (e.g. ustreamer
- *    --encoder=m2m-image on the rkcif UYVY capture) without first teaching
- *    picture-mode to honor the packed-format bits.
- *  - Output is ~8x larger than CPU libjpeg at the same nominal quality (poor
- *    quant/entropy efficiency); tune the quant tables before using this as an
- *    MJPEG stream source. Direct-V4L2 NV12 encodes/snapshots are fine.
+ * JPEG mode takes the picture size, source format and strides from its own
+ * registers, not from the ones H.264 uses.
  */
 static void vepu511a_jpeg_patch(const struct rkvenc_frame *f, u32 *r)
 {
-	u32 w8 = ALIGN(f->src.width, 8), h8 = ALIGN(f->src.height, 8);
+	u32 w16 = ALIGN(f->src.width, 16), h16 = ALIGN(f->src.height, 16);
 	const u16 *q = f->jpeg.qtab_regs;
 	unsigned int i;
 
-	img_set(r, VEPU511A_ENC_RSL,
-		FIELD_PREP(VEPU511A_ENC_RSL_WD8_M1, w8 / 8 - 1) |
-		FIELD_PREP(VEPU511A_ENC_RSL_HD8_M1, h8 / 8 - 1));
-	img_set(r, VEPU511A_SRC_FILL,
-		FIELD_PREP(VEPU511A_SRC_FILL_W, w8 - f->src.width) |
-		FIELD_PREP(VEPU511A_SRC_FILL_H, h8 - f->src.height));
-	img_set(r, VEPU511A_SRC_STRD0, f->src.stride[0]);
-	img_set(r, VEPU511A_SRC_STRD1, f->src.stride[1]);
-	img_set(r, VEPU511A_SRC_FMT,
-		vepu511a_src_fmt(f->src.fourcc) | VEPU511A_SRC_FMT_OUT_420);
+	img_set(r, VEPU511A_JPEG_ENC_RSL,
+		FIELD_PREP(VEPU511A_ENC_RSL_WD8_M1, w16 / 8 - 1) |
+		FIELD_PREP(VEPU511A_ENC_RSL_HD8_M1, h16 / 8 - 1));
+	img_set(r, VEPU511A_JPEG_SRC_FILL,
+		FIELD_PREP(VEPU511A_SRC_FILL_W, w16 - f->src.width) |
+		FIELD_PREP(VEPU511A_SRC_FILL_H, h16 - f->src.height));
+	img_set(r, VEPU511A_JPEG_SRC_STRD0, f->src.stride[0]);
+	img_set(r, VEPU511A_JPEG_SRC_STRD1, f->src.stride[1]);
+	img_set(r, VEPU511A_JPEG_SRC_FMT, vepu511a_src_fmt(f->src.fourcc));
 
 	img_set(r, VEPU511A_JPEG_ADR_SRC0, f->src.plane[0]);
 	img_set(r, VEPU511A_JPEG_ADR_SRC1, f->src.plane[1]);
