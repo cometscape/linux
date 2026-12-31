@@ -240,7 +240,7 @@ static struct rkmodule_csi_dphy_param rk3588_dcphy_param = {
  * The modes the bridge reports and capture handles; a detected resolution
  * not listed here is reported as no signal. The first entry is the default.
  * GL's shipped driver also lists 1368x768, and lacks 640x480, 720x576 and
- * the last six modes here (its published source stops at 1080p). 1366x768
+ * the last eight modes here (its published source stops at 1080p). 1366x768
  * sources are left out: the bridge sends 1364-pixel lines for them, a width
  * rkcif pads and the encoder rejects.
  */
@@ -263,7 +263,9 @@ static const struct lt6911c_mode supported_modes[] = {
 	LT6911C_MODE( 800,  600, 60, 1056,  628),	/* DMT */
 	LT6911C_MODE( 720,  400, 70,  900,  449),	/* VGA text: BIOS, DOS */
 	LT6911C_MODE(1152,  864, 75, 1600,  900),	/* DMT */
+	LT6911C_MODE(1280,  960, 60, 1800, 1000),	/* DMT */
 	LT6911C_MODE(1360,  768, 60, 1792,  795),	/* DMT */
+	LT6911C_MODE(1440,  810, 60, 1888,  841),	/* CVT, in GL's 2k60 EDID */
 	LT6911C_MODE(1600,  900, 60, 1800, 1000),	/* DMT, reduced blanking */
 	LT6911C_MODE(1680, 1050, 60, 2240, 1089),	/* DMT */
 	LT6911C_MODE(2048, 1080, 60, 2208, 1111),	/* 2K DCI, CVT-RB */
