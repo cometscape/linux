@@ -208,13 +208,29 @@ static const struct lt86102sxe_reg lt86102sxe_output_enable[] = {
 };
 
 /*
- * Poll the input-clock registers (p60 0x35-0x38) and (re)enable the output path
+ * The measured horizontal total moves by one or two from one read to the next.
+ * That is not a new format, and the output must not be disturbed for it.
+ */
+#define LT86102SXE_TOTAL_TOLERANCE	4
+
+static bool lt86102sxe_same_format(const u8 *a, const u8 *b)
+{
+	int dh = ((a[0] << 8) | a[1]) - ((b[0] << 8) | b[1]);
+	int dv = ((a[2] << 8) | a[3]) - ((b[2] << 8) | b[3]);
+
+	return abs(dh) <= LT86102SXE_TOTAL_TOLERANCE &&
+	       abs(dv) <= LT86102SXE_TOTAL_TOLERANCE;
+}
+
+/*
+ * Poll the input timing registers (p60 0x35-0x38: the horizontal and vertical
+ * totals, zero without a signal) and (re)enable the output path
  * whenever the input timing starts or changes. The same output-enable block
  * works across all tested input rates (720p..1440p); the chip just needs it
  * re-applied each time the input FORMAT changes, otherwise the output stays
  * configured for the previous resolution and the downstream (capture bridge +
  * loop-out) sees no signal. A format change keeps the clock non-zero (no
- * unlock edge), so we track the clock VALUE, not just lock/no-lock. Matches the
+ * unlock edge), so we track the totals, not just lock/no-lock. Matches the
  * stock daemon, which polls (a source mode-switch or reboot keeps HPD asserted,
  * so no hotplug IRQ fires) and reconfigures on "vtotal change".
  */
@@ -228,16 +244,17 @@ static void lt86102sxe_lock_work(struct work_struct *work)
 	mutex_lock(&priv->i2c_lock);
 	if (lt86102sxe_read(priv->client, 0x60, 0x35, clk, sizeof(clk)) == 0) {
 		locked = clk[0] || clk[1] || clk[2] || clk[3];
-		changed = memcmp(clk, priv->last_clk, sizeof(clk)) != 0;
+		changed = !lt86102sxe_same_format(clk, priv->last_clk);
 
 		if (locked && (!priv->output_locked || changed)) {
 			if (!lt86102sxe_write_table(priv->client,
 						    lt86102sxe_output_enable,
 						    ARRAY_SIZE(lt86102sxe_output_enable))) {
 				dev_info(&priv->client->dev,
-					 "HDMI input %s (clk %02x %02x %02x %02x); output path enabled\n",
+					 "HDMI input %s (total %ux%u); output path enabled\n",
 					 priv->output_locked ? "format changed" : "locked",
-					 clk[0], clk[1], clk[2], clk[3]);
+					 (clk[0] << 8) | clk[1],
+					 (clk[2] << 8) | clk[3]);
 				priv->output_locked = true;
 				memcpy(priv->last_clk, clk, sizeof(clk));
 			}
