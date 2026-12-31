@@ -385,9 +385,16 @@ static void gsv1127x_write_edid(struct v4l2_subdev *sd, const u8 *edid)
 		gsv1127x_edid_wait_ack(sd);
 	}
 
-	/* commit + HPD pulse so the source re-reads the new EDID */
+	/*
+	 * Commit + HPD pulse so the source re-reads the new EDID. The chip's
+	 * firmware polls this register: a command that is overwritten before
+	 * it was seen is lost, and the chip then keeps its loop-out and its
+	 * CSI output switched off until it is reset.
+	 */
 	i2c_wr8(sd, GSV_EDID_CMD, GSV_EDID_FINALIZE);
+	msleep(50);
 	i2c_wr8(sd, GSV_EDID_CMD, 0x01);
+	msleep(100);
 	i2c_wr8(sd, GSV_EDID_CMD, 0x00);
 }
 
