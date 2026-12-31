@@ -110,6 +110,8 @@ MODULE_PARM_DESC(self_irq_ms, "ignore resolution edges this long after a timing 
 #define FREQ_METER_L		0xb8b3
 #define RG_MK_PRESET_SEL        0xd283
 #define LOCK_STATUS             0xd211
+/* AVI InfoFrame of the source, from data byte 1 on */
+#define AVI_INFOFRAME		0xc071
 
 #define STREAM_CTL		0x900a
 #define ENABLE_STREAM		0xbf
@@ -158,6 +160,7 @@ struct lt6911c_state {
 	bool streaming;
 	bool edid_valid;		/* edid[] holds what the flash holds */
 	u8 edid[EDID_SIZE];
+	u8 avi[5];			/* AVI InfoFrame, see AVI_INFOFRAME */
 	bool attrs_added;
 	struct v4l2_ctrl *detect_tx_5v_ctrl;
 	struct v4l2_ctrl *audio_sampling_rate_ctrl;
@@ -578,6 +581,9 @@ static int lt6911c_get_detected_timings(struct v4l2_subdev *sd,
 	value = i2c_rd8(sd, VBP);
 	vbp = value;
 
+	memset(lt6911c->avi, 0xff, sizeof(lt6911c->avi));
+	i2c_rd(sd, AVI_INFOFRAME, lt6911c->avi, sizeof(lt6911c->avi));
+
 	lt6911c_i2c_disable(sd);
 	mutex_unlock(&lt6911c->i2c_en_lock);
 
@@ -894,22 +900,16 @@ static int lt6911c_enum_dv_timings(struct v4l2_subdev *sd,
 			&lt6911c_timings_cap, NULL, NULL);
 }
 
-static int lt6911c_query_dv_timings(struct v4l2_subdev *sd, unsigned int pad,
-				struct v4l2_dv_timings *timings)
+/*
+ * Look at the input again, unless that was done just now. Not while streaming,
+ * and let the bridge settle before the caller can start: a read disturbs the
+ * MIPI output, and the RV1126's capture then stays shifted by part of a frame
+ * until the next start.
+ */
+static void lt6911c_refresh(struct lt6911c_state *lt6911c)
 {
-	struct lt6911c_state *lt6911c = to_state(sd);
 	unsigned long settled;
 
-	/*
-	 * Some switches raise no edge at all (576p50 -> 480p60, or 480p60 ->
-	 * 640x480 a few seconds after the previous change), leaving the old
-	 * mode in place and capture without frames. The streamer then starts
-	 * over, so look at the bridge when it asks for the timings.
-	 *
-	 * Not while streaming, and let the bridge settle before the caller can
-	 * start: a read disturbs the MIPI output, and the RV1126's capture
-	 * then stays shifted by part of a frame until the next start.
-	 */
 	mutex_lock(&lt6911c->confctl_mutex);
 	if (!lt6911c->streaming && !lt6911c->nosignal &&
 	    lt6911c->res_irq_requested) {
@@ -924,6 +924,20 @@ static int lt6911c_query_dv_timings(struct v4l2_subdev *sd, unsigned int pad,
 			msleep(jiffies_to_msecs(settled - jiffies));
 	}
 	mutex_unlock(&lt6911c->confctl_mutex);
+}
+
+static int lt6911c_query_dv_timings(struct v4l2_subdev *sd, unsigned int pad,
+				struct v4l2_dv_timings *timings)
+{
+	struct lt6911c_state *lt6911c = to_state(sd);
+
+	/*
+	 * Some switches raise no edge at all (576p50 -> 480p60, or 480p60 ->
+	 * 640x480 a few seconds after the previous change), leaving the old
+	 * mode in place and capture without frames. The streamer then starts
+	 * over, so look at the bridge when it asks for the timings.
+	 */
+	lt6911c_refresh(lt6911c);
 
 	/* as tc358743: no signal is -ENOLINK, which streamers wait out */
 	if (lt6911c->nosignal || !lt6911c->timings.bt.width)
@@ -2003,6 +2017,55 @@ static ssize_t resolution_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(resolution);
 
+/*
+ * input_format (RO) - what the source says it is sending, for example
+ * "RGB default VIC 16" or "YCbCr444 BT.709 limited VIC 0": the encoding, the
+ * quantization range and the CTA-861 mode (0 for others). "default" leaves
+ * the range to the mode: limited for CTA-861 modes except 640x480, else full.
+ * While streaming, this is what the source sent at the last timing read.
+ */
+static ssize_t input_format_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	static const char * const encodings[] = {
+		"RGB", "YCbCr422", "YCbCr444", "YCbCr420"
+	};
+	static const char * const matrices[] = {
+		"default", "BT.601", "BT.709", "extended"
+	};
+	static const char * const rgb_ranges[] = {
+		"default", "limited", "full", "reserved"
+	};
+	static const char * const ycc_ranges[] = {
+		"limited", "full", "reserved", "reserved"
+	};
+	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+	struct lt6911c_state *lt6911c = to_state(sd);
+	u8 avi[sizeof(lt6911c->avi)];
+	u8 encoding;
+
+	lt6911c_refresh(lt6911c);
+	if (lt6911c->nosignal)
+		return sysfs_emit(buf, "no signal\n");
+
+	mutex_lock(&lt6911c->i2c_en_lock);
+	memcpy(avi, lt6911c->avi, sizeof(avi));
+	mutex_unlock(&lt6911c->i2c_en_lock);
+
+	if (avi[0] == 0xff)
+		return -EIO;
+
+	encoding = (avi[0] >> 5) & 3;
+	if (!encoding)
+		return sysfs_emit(buf, "RGB %s VIC %u\n",
+				  rgb_ranges[(avi[2] >> 2) & 3], avi[3]);
+
+	return sysfs_emit(buf, "%s %s %s VIC %u\n", encodings[encoding],
+			  matrices[avi[1] >> 6], ycc_ranges[avi[4] >> 6],
+			  avi[3]);
+}
+static DEVICE_ATTR_RO(input_format);
+
 static ssize_t version_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
@@ -2060,6 +2123,7 @@ static DEVICE_ATTR_WO(reset);
 
 static struct attribute *lt6911c_attrs[] = {
 	&dev_attr_resolution.attr,
+	&dev_attr_input_format.attr,
 	&dev_attr_version.attr,
 	&dev_attr_reset.attr,
 	&dev_attr_audio_sampling_rate.attr,
