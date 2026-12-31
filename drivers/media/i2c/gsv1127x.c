@@ -492,6 +492,40 @@ static ssize_t show_hdmi_state(struct device *dev,
     return sprintf(buf, "%s\n", value ? HDMI_STATE_DISCONNECTED : HDMI_STATE_CONNECTED);
 }
 
+/*
+ * What the source says it is sending, for example "RGB default VIC 16" or
+ * "YCbCr444 VIC 16": the encoding, for RGB the quantization range, and the
+ * CTA-861 mode (0 for others). "default" leaves the range to the mode:
+ * limited for CTA-861 modes except 640x480, else full.
+ */
+static ssize_t input_format_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	static const char * const encodings[] = {
+		"RGB", "YCbCr422", "YCbCr444", "YCbCr420"
+	};
+	static const char * const ranges[] = {
+		"default", "limited", "full", "reserved"
+	};
+	struct v4l2_subdev *sd = i2c_get_clientdata(to_i2c_client(dev));
+	struct gsv1127x_state *gsv1127x = to_state(sd);
+	u8 encoding, range, vic;
+
+	if (gsv1127x->nosignal)
+		return sysfs_emit(buf, "no signal\n");
+
+	mutex_lock(&gsv1127x->confctl_mutex);
+	encoding = (i2c_rd8(sd, RX_COLOR_FORMAT) >> 3) & 3;
+	range = i2c_rd8(sd, RX_COLORIMETRY) >> 6;
+	vic = i2c_rd8(sd, RX_VIC);
+	mutex_unlock(&gsv1127x->confctl_mutex);
+
+	if (encoding)
+		return sysfs_emit(buf, "%s VIC %u\n", encodings[encoding], vic);
+
+	return sysfs_emit(buf, "RGB %s VIC %u\n", ranges[range], vic);
+}
+
 static ssize_t show_hdmi_out(struct device *dev,
     struct device_attribute *attr,
     char *buf)
@@ -611,6 +645,7 @@ static ssize_t poll_interval_enable_store(struct device *dev,
 static struct device_attribute attributes[] = {
     __ATTR(cam_s_cg, S_IWUSR, NULL, set_conversion_gain_status),
     __ATTR(resolution, S_IRUGO, show_resolution_info, NULL),
+    __ATTR_RO(input_format),
     __ATTR(audio_present, S_IRUGO, show_audio_present, NULL),
     __ATTR(audio_mute, S_IRUGO, show_audio_mute, NULL),
     __ATTR(audio_sampling_rate, S_IRUGO, show_audio_sampling_rate, NULL),

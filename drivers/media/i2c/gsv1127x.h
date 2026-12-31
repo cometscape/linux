@@ -35,6 +35,11 @@
 #define VACT_L			    0x17
 #define RX_FPS              0x18
 
+/* What the source announces in its AVI InfoFrame */
+#define RX_VIC              0x11
+#define RX_COLORIMETRY      0x2E	/* 7:6 RGB range */
+#define RX_COLOR_FORMAT     0x2F	/* 4:3 encoding */
+
 #define HS_H			    0x32
 #define HS_L			    0x33
 #define VS_H		    	0x38
