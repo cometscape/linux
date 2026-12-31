@@ -739,13 +739,12 @@ static bool gsv1127x_rcv_supported_res(struct v4l2_subdev *sd, u32 width,
 
                             //多一帧不影响
 	/*
-	 * The bridge rounds the frame rate: 60.004 and 60.317 Hz (1024x768,
-	 * 800x600) read as 61, so allow one either side of each rate.
+	 * Accept every rate from 24 to 75 Hz, not only the TV ones: BIOS text
+	 * mode is 720x400 at 70 Hz and monitors offer the VESA 75 Hz modes.
+	 * The bridge rounds the frame rate (60.317 Hz reads as 61, 75.025 as
+	 * 76), so allow one either side.
 	 */
-	is_valid_fps = (fps >= 23 && fps <= 26) ||
-					(fps >= 29 && fps <= 31) ||
-					(fps >= 49 && fps <= 51) ||
-					(fps >= 59 && fps <= 61);
+	is_valid_fps = fps >= 23 && fps <= 76;
 
 	// 分辨率比例必须是16:9、16:10、4:3、5:4之一,且帧率必须合法
 	// if ((is_16_9 || is_16_10 || is_3_2 || is_4_3 || is_5_4 || is_special) && is_valid_fps) {
