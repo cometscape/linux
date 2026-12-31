@@ -253,7 +253,6 @@ struct rkvenc_ctx {
 	bool last_good_valid;
 	int last_good;
 	u32 consecutive_errors;
-	bool overflow_retried;
 
 	/* OUTPUT (raw) format details. */
 	u32 src_num_planes;
@@ -278,6 +277,7 @@ struct rkvenc_ctx {
 	u32 rc_p_qp_cnt;
 	bool rc_active;
 	bool rc_first[2];	/* first frame of each type seen */
+	u8 rc_floor[2];		/* lowest QP for the retry of an overflow */
 
 	bool header_pending;
 	u8 hdr[RKVENC_HDR_MAX];
@@ -341,10 +341,11 @@ void rkvenc_ref_free(struct rkvenc_ctx *ctx);
 
 /* rkvenc-rc.c */
 void rkvenc_rc_init(struct rkvenc_ctx *ctx);
-void rkvenc_rc_pick(struct rkvenc_ctx *ctx, u8 *qp, u8 frame_type);
+void rkvenc_rc_pick(struct rkvenc_ctx *ctx, u8 *qp, u8 frame_type,
+		    u32 cap_bytes);
 void rkvenc_rc_update(struct rkvenc_ctx *ctx, u32 bytes, u32 qp_avg,
 		      u8 frame_type);
-void rkvenc_rc_overflow(struct rkvenc_ctx *ctx, u32 bytes, u8 frame_type);
+bool rkvenc_rc_overflow(struct rkvenc_ctx *ctx, u32 bytes, u8 frame_type);
 
 /* rkvenc-h264.c / rkvenc-hevc.c */
 int rkvenc_h264_setup(struct rkvenc_ctx *ctx);

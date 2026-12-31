@@ -1,18 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Frame-level integer rate controller for the RKVENC v1 encoder
- * (design/02 section 12.3).
- *
- * The hardware row-level RC is intentionally left disabled in this series
- * (the engine is given f->rc == NULL), so the controller only varies the
- * per-picture QP; the picture itself is encoded at a constant QP. The QP
- * scale qs[] is shared by H.264 and HEVC (quantiser step doubles every
- * six QP) and is derived exactly from round(256 * 2^((q-4)/6)).
- *
- * Of the policy constants the design marks "needs approval", the C11 VBV
- * size and the D horizon are one GOP of bits, C6 is the usual 30 fps,
- * and the C12 I/P ratio clamp, the C13 QP step and the P complexity
- * weight are measured on RV1126 camera streams at 4K and 720p.
+ * Frame-level rate control of the RKVENC v1 encoder. The hardware row-level
+ * rate control is off, every picture is coded at one QP picked here.
  */
 
 #include <linux/math.h>
@@ -23,19 +12,25 @@
 /* qs[q] = round(256 * 2^((q-4)/6)) in Q8, q = 0..51. */
 #define RKVENC_QS_BASE	{ 256, 287, 323, 362, 406, 456 }
 
-/* Derived safe policy values (design/04 "needs approval" boxes). */
-#define RKVENC_RC_DEFAULT_FPS	30u	/* C6: default frame rate (S_PARM) */
+#define RKVENC_RC_DEFAULT_FPS 30u
 
-/* C12: I/P complexity ratio cap, Q8; static scenes measured up to 37 */
+/* I/P complexity ratio cap, Q8; static scenes reach 37 */
 #define RKVENC_RC_W_CLAMP (64u * 256)
-/* C13: max P QP change per frame; a larger step makes the P QP flip */
+/* A larger step makes the P QP alternate between two values */
 #define RKVENC_RC_QP_STEP 1
-/* Weight of a new P frame in the P complexity, Q8; measured */
+/* Q8 weight of the newest P frame in the P complexity */
 #define RKVENC_RC_X_WEIGHT 32
 
-/* I-frame QP below the P-frame QP, Rockchip MPP's qp_delta_ip defaults */
+/* I frame QP offset below the mean P frame QP */
 #define RKVENC_RC_QP_DELTA_IP_HEVC 4
 #define RKVENC_RC_QP_DELTA_IP_H264 2
+
+/* qs[] doubles every 6 QP, so the retry halves the expected frame size */
+#define RKVENC_RC_OFLW_QP_STEP 6
+
+/* Share of the capture buffer an I frame is planned to fill at most */
+#define RKVENC_RC_I_FIT_NUM 3
+#define RKVENC_RC_I_FIT_DEN 4
 
 static u32 rkvenc_qs[RKVENC_QP_MAX + 1];
 
@@ -59,7 +54,6 @@ static void rkvenc_qs_build(void)
 	}
 }
 
-/* C11: the bucket holds Bs = T_avg * GOP length (one GOP of bits). */
 static u32 rkvenc_rc_capacity(struct rkvenc_ctx *ctx)
 {
 	if (ctx->c.vbv_size)
@@ -67,10 +61,7 @@ static u32 rkvenc_rc_capacity(struct rkvenc_ctx *ctx)
 	return ctx->rc_tavg * max_t(u32, ctx->c.gop_size, 1);
 }
 
-/*
- * The plan budgets the I frame of a GOP, so the bucket is only on plan
- * at a GOP boundary: its deviation there is spread over the next GOP.
- */
+/* The plan budgets the I frame, so the bucket is on plan at GOP starts */
 static u64 rkvenc_rc_correct(struct rkvenc_ctx *ctx, u64 t_t, u32 n)
 {
 	s64 c = div_s64(ctx->rc_buf_gop, n);
@@ -82,11 +73,28 @@ static u64 rkvenc_rc_correct(struct rkvenc_ctx *ctx, u64 t_t, u32 n)
 	return t_t - (u64)c;
 }
 
-/* X_t = S * qs[q_avg] / 256. */
+static u32 rkvenc_rc_x(u64 s, u32 qp)
+{
+	u64 x = (s * rkvenc_qs[min(qp, RKVENC_QP_MAX)]) >> 8;
+
+	return min_t(u64, x, U32_MAX);
+}
+
+static int rkvenc_rc_qp_for(u32 x, u64 bits)
+{
+	u64 target = div64_u64((u64)x * 256, max_t(u64, bits, 1));
+	int q;
+
+	for (q = 0; q < RKVENC_QP_MAX; q++)
+		if (rkvenc_qs[q] >= target)
+			break;
+	return q;
+}
+
 static u32 rkvenc_rc_complexity(struct rkvenc_ctx *ctx, unsigned int t, u64 s,
 				u32 qp_avg)
 {
-	u32 x = (u32)div_u64(s * rkvenc_qs[min(qp_avg, RKVENC_QP_MAX)], 256);
+	u32 x = rkvenc_rc_x(s, qp_avg);
 
 	/* a P frame below the skip threshold alone would swing the model */
 	if (!t || ctx->rc_first[1])
@@ -96,7 +104,6 @@ static u32 rkvenc_rc_complexity(struct rkvenc_ctx *ctx, unsigned int t, u64 s,
 			    256);
 }
 
-/* Rounded mean QP of the P frames since the last I frame; resets it. */
 static int rkvenc_rc_p_qp_mean(struct rkvenc_ctx *ctx)
 {
 	int q = ctx->rc_qp[1];
@@ -127,56 +134,25 @@ void rkvenc_rc_init(struct rkvenc_ctx *ctx)
 	ctx->rc_qp[1] = ctx->c.p_frame_qp;
 	ctx->rc_first[0] = true;
 	ctx->rc_first[1] = true;
+	ctx->rc_floor[0] = 0;
+	ctx->rc_floor[1] = 0;
 }
 
-/*
- * Pick the QP for the next frame of type t (0 = I, 1 = P). Called from
- * device_run(); the chosen value is written to *qp.
- */
-void rkvenc_rc_pick(struct rkvenc_ctx *ctx, u8 *qp, u8 frame_type)
+static int rkvenc_rc_model_qp(struct rkvenc_ctx *ctx, unsigned int t)
 {
-	unsigned int t = frame_type ? 1 : 0;
+	s32 prev = ctx->rc_qp[t];
 	u8 lo = ctx->c.min_qp;
 	u8 hi = ctx->c.max_qp;
-	s32 prev = ctx->rc_qp[t];
-	u32 target;
 	int q;
 
-	if (!ctx->rc_active) {
-		*qp = frame_type ? ctx->c.p_frame_qp : ctx->c.i_frame_qp;
-		return;
-	}
-
-	/* First frame of a type: no model yet, use the control QP. */
-	if (ctx->rc_first[t]) {
-		*qp = frame_type ? ctx->c.p_frame_qp : ctx->c.i_frame_qp;
-		return;
-	}
-
-	if (!t)
-		ctx->rc_buf_gop = ctx->rc_buf;
-
-	/* An I frame coarser than the P frames before it shows as a pulse. */
+	/* An I frame coarser than the P frames of the GOP shows as a pulse */
 	if (!t && !ctx->rc_first[1]) {
-		/* the GOP mean: the last P QP alone makes I sizes swing */
 		q = rkvenc_rc_p_qp_mean(ctx);
 		if (ctx->codec == RKVENC_CODEC_HEVC)
-			q -= RKVENC_RC_QP_DELTA_IP_HEVC;
-		else
-			q -= RKVENC_RC_QP_DELTA_IP_H264;
-		q = clamp_t(int, q, lo, hi);
-		ctx->rc_qp[0] = (s8)q;
-		*qp = q;
-		return;
+			return q - RKVENC_RC_QP_DELTA_IP_HEVC;
+		return q - RKVENC_RC_QP_DELTA_IP_H264;
 	}
 
-	/*
-	 * T_I/T_P keep the GOP average at T_avg; the buffer correction
-	 * over a GOP pulls the rate back toward target. qs_target is
-	 * the quantiser step that, at the measured complexity, would
-	 * have produced T bits; the smallest QP whose qs[] reaches it
-	 * wins.
-	 */
 	if (ctx->rc_x[0] && ctx->rc_x[1]) {
 		u64 w = div_u64((u64)ctx->rc_x[0] * 256,
 				ctx->rc_x[1] ?: 1);
@@ -187,45 +163,73 @@ void rkvenc_rc_pick(struct rkvenc_ctx *ctx, u8 *qp, u8 frame_type)
 		t_p = div64_u64((u64)ctx->rc_tavg * n * 256,
 				w + 256 * (n - 1));
 		t_t = t ? t_p : t_p * w / 256;
-		/* Buffer correction: spend down an excess, save a deficit. */
 		t_t = rkvenc_rc_correct(ctx, t_t, n);
 
-		target = (u32)div_u64((u64)ctx->rc_x[t] * 256, t_t);
-
-		for (q = 0; q <= RKVENC_QP_MAX; q++)
-			if (rkvenc_qs[q] >= target)
-				break;
-		if (q > RKVENC_QP_MAX)
-			q = RKVENC_QP_MAX;
+		q = rkvenc_rc_qp_for(ctx->rc_x[t], t_t);
 	} else {
-		q = prev;
+		/* Only I frames so far: leave the QP of an overflow again */
+		q = t ? prev : ctx->c.i_frame_qp;
 	}
 
 	q = clamp_t(int, q, lo, hi);
-	/* C13: limit the per-type QP swing to avoid oscillation. */
 	if (q > prev + RKVENC_RC_QP_STEP)
 		q = prev + RKVENC_RC_QP_STEP;
 	if (q < prev - RKVENC_RC_QP_STEP)
 		q = prev - RKVENC_RC_QP_STEP;
-	q = clamp_t(int, q, lo, hi);
-
-	ctx->rc_qp[t] = (s8)q;
-	if (t) {
-		ctx->rc_p_qp_sum += q;
-		ctx->rc_p_qp_cnt++;
-	}
-	*qp = q;
+	return q;
 }
 
-/*
- * Update the controller after a completed frame of type t produced
- * bytes = hdr + ST_BSL bits of output at average QP qp_avg.
- */
+/* The I model is one GOP old, the margin covers the scene change since */
+static int rkvenc_rc_i_fit_qp(struct rkvenc_ctx *ctx, u32 cap_bytes)
+{
+	u64 bits = (u64)cap_bytes * 8;
+
+	if (!ctx->rc_x[0])
+		return 0;
+	bits = div_u64(bits * RKVENC_RC_I_FIT_NUM, RKVENC_RC_I_FIT_DEN);
+	return rkvenc_rc_qp_for(ctx->rc_x[0], bits);
+}
+
+static int rkvenc_rc_first_qp(struct rkvenc_ctx *ctx, unsigned int t)
+{
+	if (!t)
+		return ctx->c.i_frame_qp;
+	if (ctx->rc_first[0])
+		return ctx->c.p_frame_qp;
+	/* An I frame raised above its control QP found a harder scene */
+	return ctx->c.p_frame_qp + max(ctx->rc_qp[0] - ctx->c.i_frame_qp, 0);
+}
+
+void rkvenc_rc_pick(struct rkvenc_ctx *ctx, u8 *qp, u8 frame_type,
+		    u32 cap_bytes)
+{
+	unsigned int t = frame_type ? 1 : 0;
+	int q;
+
+	if (!ctx->rc_active) {
+		*qp = frame_type ? ctx->c.p_frame_qp : ctx->c.i_frame_qp;
+		return;
+	}
+
+	if (ctx->rc_first[t]) {
+		q = rkvenc_rc_first_qp(ctx, t);
+	} else {
+		if (!t)
+			ctx->rc_buf_gop = ctx->rc_buf;
+		q = rkvenc_rc_model_qp(ctx, t);
+	}
+
+	if (!t)
+		q = max(q, rkvenc_rc_i_fit_qp(ctx, cap_bytes));
+	q = max_t(int, q, ctx->rc_floor[t]);
+	*qp = clamp_t(int, q, ctx->c.min_qp, ctx->c.max_qp);
+}
+
 void rkvenc_rc_update(struct rkvenc_ctx *ctx, u32 bytes, u32 qp_avg,
 		     u8 frame_type)
 {
 	unsigned int t = frame_type ? 1 : 0;
-	u64 s = (u64)bytes * 8;		/* frame size in bits */
+	u64 s = (u64)bytes * 8;
 	s64 cap = max_t(u64, rkvenc_rc_capacity(ctx), 1);
 
 	if (!ctx->rc_active)
@@ -233,24 +237,36 @@ void rkvenc_rc_update(struct rkvenc_ctx *ctx, u32 bytes, u32 qp_avg,
 
 	ctx->rc_x[t] = rkvenc_rc_complexity(ctx, t, s, qp_avg);
 
-	/* Leaky bucket: f += S - T_avg, clamped to [-Bs, Bs]. */
 	ctx->rc_buf += (s32)s - (s32)ctx->rc_tavg;
 	ctx->rc_buf = clamp_t(s64, ctx->rc_buf, -cap, cap);
 
+	/* Only delivered frames: a retried pick would drag the P mean down */
+	ctx->rc_qp[t] = ctx->cur_qp;
+	if (t) {
+		ctx->rc_p_qp_sum += ctx->cur_qp;
+		ctx->rc_p_qp_cnt++;
+	}
+
 	ctx->rc_first[t] = false;
+	ctx->rc_floor[t] = 0;
 }
 
 /*
- * A frame of type t overflowed its capture buffer of bytes at the picked
- * QP. The retry restarts from the control QP; the step limit alone would
- * need frames that the overflow keeps dropping.
+ * The capture size at the overflowing QP is a lower bound of the frame,
+ * which is discarded and so not charged to the bucket.
  */
-void rkvenc_rc_overflow(struct rkvenc_ctx *ctx, u32 bytes, u8 frame_type)
+bool rkvenc_rc_overflow(struct rkvenc_ctx *ctx, u32 bytes, u8 frame_type)
 {
-	s8 start = frame_type ? ctx->c.p_frame_qp : ctx->c.i_frame_qp;
 	unsigned int t = frame_type ? 1 : 0;
+	int floor;
+	u32 x;
 
-	rkvenc_rc_update(ctx, bytes, ctx->cur_qp, frame_type);
-	if (ctx->rc_qp[t] < start)
-		ctx->rc_qp[t] = start;
+	if (!ctx->rc_active || ctx->cur_qp >= ctx->c.max_qp)
+		return false;
+
+	x = rkvenc_rc_x((u64)bytes * 8, ctx->cur_qp);
+	ctx->rc_x[t] = max(ctx->rc_x[t], x);
+	floor = ctx->cur_qp + RKVENC_RC_OFLW_QP_STEP;
+	ctx->rc_floor[t] = min_t(int, floor, ctx->c.max_qp);
+	return true;
 }

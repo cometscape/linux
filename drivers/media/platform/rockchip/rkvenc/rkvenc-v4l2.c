@@ -593,7 +593,8 @@ static void rkvenc_device_run(void *priv)
 		ctx->gop.frames_since_idr = 0;
 
 	rkvenc_apply_ctrls(ctx);
-	rkvenc_rc_pick(ctx, &qp, idr ? 0 : 1);
+	rkvenc_rc_pick(ctx, &qp, idr ? 0 : 1,
+		       vb2_plane_size(&dst->vb2_buf, 0));
 	ctx->cur_qp = qp;
 	ctx->cur_intra = idr;
 

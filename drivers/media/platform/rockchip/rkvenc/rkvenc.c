@@ -169,6 +169,40 @@ static irqreturn_t rkvenc_irq(int irq, void *priv)
 	return IRQ_WAKE_THREAD;
 }
 
+/*
+ * A frame that does not fit its capture buffer is encoded again at a coarser
+ * QP, up to the highest one allowed. Both buffers stay queued, and other
+ * contexts can run before the retry. Returns false if the frame is lost.
+ */
+static bool rkvenc_retry_overflow(struct rkvenc_dev *dev,
+				  struct rkvenc_ctx *ctx, u32 int_sta)
+{
+	struct vb2_v4l2_buffer *dst = v4l2_m2m_next_dst_buf(ctx->m2m_ctx);
+	u32 cap_size;
+
+	/* The QP does not apply to JPEG */
+	if (!dst || ctx->codec == RKVENC_CODEC_JPEG ||
+	    (int_sta & (RKVENC_EV_OFLW | RKVENC_EV_ERROR)) != RKVENC_EV_OFLW)
+		return false;
+
+	cap_size = vb2_plane_size(&dst->vb2_buf, 0);
+	if (!rkvenc_rc_overflow(ctx, cap_size, ctx->cur_intra ? 0 : 1))
+		return false;
+
+	dev_dbg(dev->dev, "%s frame overflowed %u bytes at QP %u\n",
+		ctx->cur_intra ? "I" : "P", cap_size, ctx->cur_qp);
+
+	rkvenc_hw_recover(dev);
+	if (ctx->cur_prepend)
+		ctx->joined_header_done = false;
+
+	dev->job_ctx = NULL;
+	pm_runtime_put(dev->dev);
+	rkvenc_dvfs_job_end(dev, ctx);
+	v4l2_m2m_job_finish(dev->m2m_dev, ctx->m2m_ctx);
+	return true;
+}
+
 static void rkvenc_finish_job(struct rkvenc_dev *dev, struct rkvenc_ctx *ctx,
 			      enum vb2_buffer_state state)
 {
@@ -201,33 +235,16 @@ static void rkvenc_finish_job(struct rkvenc_dev *dev, struct rkvenc_ctx *ctx,
 		rkvenc_rc_update(ctx, payload, qp_avg, frame_type);
 		rkvenc_gop_commit(ctx);
 		ctx->consecutive_errors = 0;
-		ctx->overflow_retried = false;
 
 		avg_qp = v4l2_ctrl_find(&ctx->ctrl_hdl,
 					V4L2_CID_MPEG_VIDEO_AVERAGE_QP);
 		if (avg_qp)
 			v4l2_ctrl_s_ctrl(avg_qp, qp_avg);
-	} else if (ctx->rc_active && !ctx->overflow_retried &&
-		   (int_sta & (RKVENC_EV_OFLW | RKVENC_EV_ERROR)) ==
-		   RKVENC_EV_OFLW) {
-		/* The job stays running for the framework: the frame is retried */
-		dst = v4l2_m2m_next_dst_buf(ctx->m2m_ctx);
-		rkvenc_hw_recover(dev);
-		rkvenc_rc_overflow(ctx,
-				   dst ? vb2_plane_size(&dst->vb2_buf, 0) : 0,
-				   ctx->cur_intra ? 0 : 1);
-		ctx->overflow_retried = true;
-		if (ctx->cur_prepend)
-			ctx->joined_header_done = false;
-		dev->job_ctx = NULL;
-		pm_runtime_put(dev->dev);
-		rkvenc_dvfs_job_end(dev, ctx);
-		rkvenc_m2m_ops.device_run(ctx);
+	} else if (rkvenc_retry_overflow(dev, ctx, int_sta)) {
 		return;
 	} else {
 		rkvenc_hw_recover(dev);
 		rkvenc_gop_rollback(ctx);
-		ctx->overflow_retried = false;
 		ctx->consecutive_errors++;
 		if (ctx->consecutive_errors >= RKVENC_MAX_CONSEC_ERRORS) {
 			vb2_queue_error(&ctx->m2m_ctx->out_q_ctx.q);
