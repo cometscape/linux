@@ -566,6 +566,18 @@ static const struct vb2_ops rkvenc_queue_ops = {
 /* m2m job hook                                                             */
 /* ----------------------------------------------------------------------- */
 
+/* A source that user space did not describe is encoded as it is */
+static bool rkvenc_src_limited_range(const struct rkvenc_ctx *ctx)
+{
+	if (ctx->quantization != V4L2_QUANTIZATION_DEFAULT)
+		return ctx->quantization == V4L2_QUANTIZATION_LIM_RANGE;
+
+	return ctx->colorspace != V4L2_COLORSPACE_DEFAULT &&
+	       V4L2_MAP_QUANTIZATION_DEFAULT(false, ctx->colorspace,
+					     ctx->ycbcr_enc) ==
+	       V4L2_QUANTIZATION_LIM_RANGE;
+}
+
 static void rkvenc_device_run(void *priv)
 {
 	struct rkvenc_ctx *ctx = priv;
@@ -642,6 +654,7 @@ static void rkvenc_device_run(void *priv)
 	f.intra = idr;
 	f.referenced = true;
 	f.src.fourcc = ctx->src_fourcc;
+	f.src.limited_range = rkvenc_src_limited_range(ctx);
 	f.src.width = ctx->width;
 	f.src.height = ctx->height;
 	f.src.stride[0] = ctx->bytesperline;
@@ -960,6 +973,20 @@ static int rkvenc_enum_fmt(struct file *file, void *priv,
 	return -EINVAL;
 }
 
+static void rkvenc_get_colorimetry(const struct rkvenc_ctx *ctx,
+				   struct v4l2_pix_format_mplane *pix)
+{
+	pix->colorspace = ctx->colorspace;
+	pix->ycbcr_enc = ctx->ycbcr_enc;
+	pix->quantization = ctx->quantization;
+	pix->xfer_func = ctx->xfer_func;
+
+	/* limited range video is expanded for JPEG, see vepu511a_jpeg_patch() */
+	if (pix->pixelformat == V4L2_PIX_FMT_JPEG &&
+	    rkvenc_src_limited_range(ctx))
+		pix->quantization = V4L2_QUANTIZATION_FULL_RANGE;
+}
+
 static int rkvenc_enum_fmt_vid_out(struct file *file, void *priv,
 				   struct v4l2_fmtdesc *f)
 {
@@ -1025,6 +1052,7 @@ static void rkvenc_try_fmt_vid_cap(struct rkvenc_ctx *ctx, struct v4l2_format *f
 
 	pix->plane_fmt[0].sizeimage =
 		rkvenc_coded_size(fmt->fourcc, pix->width, pix->height);
+	rkvenc_get_colorimetry(ctx, pix);
 }
 
 static int rkvenc_try_fmt_vid_out_ioctl(struct file *file, void *priv,
@@ -1069,6 +1097,10 @@ static int rkvenc_s_fmt_vid_out(struct file *file, void *priv,
 	ctx->width = f->fmt.pix_mp.width;
 	ctx->height = f->fmt.pix_mp.height;
 	ctx->bytesperline = f->fmt.pix_mp.plane_fmt[0].bytesperline;
+	ctx->colorspace = f->fmt.pix_mp.colorspace;
+	ctx->ycbcr_enc = f->fmt.pix_mp.ycbcr_enc;
+	ctx->quantization = f->fmt.pix_mp.quantization;
+	ctx->xfer_func = f->fmt.pix_mp.xfer_func;
 	return 0;
 }
 
@@ -1102,6 +1134,7 @@ static int rkvenc_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	pix->width = ctx->width;
 	pix->height = ctx->height;
 	pix->field = V4L2_FIELD_NONE;
+	rkvenc_get_colorimetry(ctx, pix);
 
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
 		pix->plane_fmt[0].bytesperline = ctx->bytesperline;

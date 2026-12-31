@@ -216,8 +216,14 @@ static void vepu511a_frame_patch(const struct rkvenc_frame *f, u32 *r)
 static void vepu511a_jpeg_patch(const struct rkvenc_frame *f, u32 *r)
 {
 	u32 w16 = ALIGN(f->src.width, 16), h16 = ALIGN(f->src.height, 16);
+	u32 src_fmt = vepu511a_src_fmt(f->src.fourcc);
 	const u16 *q = f->jpeg.qtab_regs;
 	unsigned int i;
+
+	/* JFIF is always full range */
+	if (f->src.limited_range)
+		src_fmt |= VEPU511A_JPEG_SRC_FMT_RANGE_EN |
+			   VEPU511A_JPEG_SRC_FMT_RANGE_TO_FULL;
 
 	img_set(r, VEPU511A_JPEG_ENC_RSL,
 		FIELD_PREP(VEPU511A_ENC_RSL_WD8_M1, w16 / 8 - 1) |
@@ -227,7 +233,7 @@ static void vepu511a_jpeg_patch(const struct rkvenc_frame *f, u32 *r)
 		FIELD_PREP(VEPU511A_SRC_FILL_H, h16 - f->src.height));
 	img_set(r, VEPU511A_JPEG_SRC_STRD0, f->src.stride[0]);
 	img_set(r, VEPU511A_JPEG_SRC_STRD1, f->src.stride[1]);
-	img_set(r, VEPU511A_JPEG_SRC_FMT, vepu511a_src_fmt(f->src.fourcc));
+	img_set(r, VEPU511A_JPEG_SRC_FMT, src_fmt);
 
 	img_set(r, VEPU511A_JPEG_ADR_SRC0, f->src.plane[0]);
 	img_set(r, VEPU511A_JPEG_ADR_SRC1, f->src.plane[1]);

@@ -239,6 +239,12 @@ struct rkvenc_ctx {
 	u32 bytesperline;
 	u32 src_cfmt;
 
+	/* Colour description of the source, passed on to CAPTURE */
+	u32 colorspace;
+	u32 ycbcr_enc;
+	u32 quantization;
+	u32 xfer_func;
+
 	struct rkvenc_ctrls c;
 
 	struct rkvenc_gop gop;

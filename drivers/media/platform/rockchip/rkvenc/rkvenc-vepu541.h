@@ -22,6 +22,7 @@ enum rkvenc_codec {
 
 struct rkvenc_src {
 	u32 fourcc;		/* V4L2 pixel format */
+	bool limited_range;	/* JPEG: convert to full range */
 	u32 plane[3];
 	u32 stride[2];
 	u32 width;
