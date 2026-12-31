@@ -166,6 +166,8 @@ struct lt6911c_state {
 	struct v4l2_ctrl *pixel_rate;
 	struct delayed_work delayed_work_enable_hotplug;
 	struct delayed_work delayed_work_res_change;
+	struct work_struct work_unstick;
+	unsigned int stuck_reads;	/* consecutive reads without a clock */
 	s64 link_freq_menu[1];		/* DT link-frequencies, else LT6911C_LINK_FREQ */
 	unsigned long quiet_until;	/* ignore self-inflicted res IRQs until */
 	unsigned long last_read;	/* jiffies at the end of the last timing read */
@@ -579,6 +581,16 @@ static int lt6911c_get_detected_timings(struct v4l2_subdev *sd,
 	lt6911c_i2c_disable(sd);
 	mutex_unlock(&lt6911c->i2c_en_lock);
 
+	/*
+	 * After some switches the bridge stays locked but measures no pixel
+	 * clock, and keeps the size of the previous mode.
+	 */
+	if (!pixel_clock || htotal == 0xffff * 2) {
+		lt6911c->nosignal = true;
+		v4l2_dbg(1, debug, sd, "locked without a pixel clock\n");
+		return -ENOLCK;
+	}
+
 	if (!lt6911c_rcv_supported_res(sd, hact, vact)) {
 		lt6911c->nosignal = true;
 		v4l2_err(sd, "%s: rcv err res, return no signal!\n", __func__);
@@ -689,16 +701,42 @@ static inline void enable_stream(struct v4l2_subdev *sd, bool enable)
 			__func__, enable ? "en" : "dis");
 }
 
+/*
+ * Look again a second after the first read without a pixel clock, and reset
+ * the bridge if nothing changed, which also makes the source start over. Only
+ * once: a source that sends no usable signal must not cause endless resets.
+ */
+static void lt6911c_check_stuck(struct lt6911c_state *lt6911c, bool stuck)
+{
+	if (!stuck) {
+		lt6911c->stuck_reads = 0;
+		return;
+	}
+
+	if (lt6911c->stuck_reads < 2)
+		lt6911c->stuck_reads++;
+	else
+		return;
+
+	if (lt6911c->stuck_reads == 1)
+		schedule_delayed_work(&lt6911c->delayed_work_res_change, HZ);
+	else
+		schedule_work(&lt6911c->work_unstick);
+}
+
 static void lt6911c_format_change(struct v4l2_subdev *sd)
 {
 	struct lt6911c_state *lt6911c = to_state(sd);
 	struct v4l2_dv_timings timings;
+	int ret;
 	const struct v4l2_event lt6911c_ev_fmt = {
 		.type = V4L2_EVENT_SOURCE_CHANGE,
 		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
 	};
 
-	if (lt6911c_get_detected_timings(sd, &timings)) {
+	ret = lt6911c_get_detected_timings(sd, &timings);
+	lt6911c_check_stuck(lt6911c, ret == -ENOLCK);
+	if (ret) {
 		enable_stream(sd, false);
 		/*
 		 * Forget the last mode, so that the same mode coming back is
@@ -1261,6 +1299,19 @@ static void lt6911c_resume_detection(struct lt6911c_state *lt6911c)
 		enable_irq(lt6911c->res_irq);
 		schedule_delayed_work(&lt6911c->delayed_work_res_change, HZ);
 	}
+}
+
+static void lt6911c_work_unstick(struct work_struct *work)
+{
+	struct lt6911c_state *lt6911c = container_of(work, struct lt6911c_state,
+						     work_unstick);
+
+	v4l2_warn(&lt6911c->sd, "locked without a pixel clock, resetting\n");
+	mutex_lock(&lt6911c->confctl_mutex);
+	lt6911c_pause_detection(lt6911c);
+	lt6911c_reset(lt6911c);
+	lt6911c_resume_detection(lt6911c);
+	mutex_unlock(&lt6911c->confctl_mutex);
 }
 
 /*
@@ -2035,6 +2086,9 @@ static void lt6911c_stop_events(struct lt6911c_state *lt6911c)
 	}
 	cancel_delayed_work_sync(&lt6911c->delayed_work_enable_hotplug);
 	cancel_delayed_work_sync(&lt6911c->delayed_work_res_change);
+	cancel_work_sync(&lt6911c->work_unstick);
+	/* the reset ends by queueing another read */
+	cancel_delayed_work_sync(&lt6911c->delayed_work_res_change);
 }
 
 static int lt6911c_probe(struct i2c_client *client)
@@ -2114,6 +2168,7 @@ static int lt6911c_probe(struct i2c_client *client)
 			lt6911c_delayed_work_enable_hotplug);
 	INIT_DELAYED_WORK(&lt6911c->delayed_work_res_change,
 			lt6911c_delayed_work_res_change);
+	INIT_WORK(&lt6911c->work_unstick, lt6911c_work_unstick);
 
 	err = device_add_group(&client->dev, &lt6911c_attr_group);
 	if (err)
@@ -2223,6 +2278,8 @@ static void lt6911c_remove(struct i2c_client *client)
 		device_remove_group(&client->dev, &lt6911c_attr_group);
 	lt6911c_stop_events(lt6911c);
 	v4l2_async_unregister_subdev(sd);
+	cancel_delayed_work_sync(&lt6911c->delayed_work_res_change);
+	cancel_work_sync(&lt6911c->work_unstick);
 	cancel_delayed_work_sync(&lt6911c->delayed_work_res_change);
 	v4l2_device_unregister_subdev(sd);
 #if defined(CONFIG_MEDIA_CONTROLLER)
