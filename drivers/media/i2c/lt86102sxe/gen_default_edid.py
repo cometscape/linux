@@ -6,7 +6,8 @@ are standard DMT/CEA facts, not copied from any vendor's EDID). Identity is
 LNX (the generic Linux PnP vendor code) / "KVM" -- no third-party trademark.
 
 Preferred/native = 1920x1080p60; also advertises 1080p50, 720p60, and common
-VESA modes, plus an HDMI VSDB and LPCM audio so sources send HDMI (with audio).
+VESA modes, plus an HDMI VSDB and LPCM audio so sources send HDMI (with audio),
+and a Video Capability block so sources say which RGB range they send.
 
 Emits: raw .bin, contiguous-hex .txt, and a C array for embedding in a driver.
 """
@@ -96,7 +97,8 @@ def cea_block():
     vdb = bytes([0x44, 0x90, 0x1F, 0x04, 0x03])        # video: VIC16(native),31,4,3
     adb = bytes([0x23, 0x09, 0x07, 0x07])              # audio: LPCM 2ch 32/44.1/48k 16/20/24b
     vsdb= bytes([0x65, 0x03,0x0C,0x00, 0x10,0x00])     # HDMI VSDB: OUI 00-0C-03, phys 1.0.0.0
-    data = vdb+adb+vsdb
+    vcdb= bytes([0xE2, 0x00, 0x40])                    # RGB quantization range selectable
+    data = vdb+adb+vsdb+vcdb
     dtd_off = 4 + len(data)
     b[0]=0x02; b[1]=0x03; b[2]=dtd_off; b[3]=0x41      # rev3, basic audio, 1 native DTD
     b[4:4+len(data)] = data
@@ -147,6 +149,7 @@ def validate(e):
     chk(any(t==3 for t,_ in blocks),"HDMI VSDB present")
     chk(any(t==1 for t,_ in blocks),"audio data block present")
     chk(any(t==2 for t,_ in blocks),"video data block present")
+    chk(any(t==7 for t,_ in blocks),"video capability block present")
     cdtd=decode_dtd(e[128+e[130]:128+e[130]+18])
     print(f"  --  CEA DTD = {cdtd[0]}x{cdtd[1]}@{cdtd[3]}")
     return ok
