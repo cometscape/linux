@@ -61,8 +61,10 @@ MODULE_PARM_DESC(debug, "debug level (0-3)");
  * would trigger the next one.
  */
 #define LT6911C_EDGE_DELAY	(HZ / 20)
-/* at most one read per this long when streaming starts, see s_stream */
-#define LT6911C_STREAM_READ_GAP	(3 * HZ)
+/* at most one read per this long when user space asks for the timings */
+#define LT6911C_QUERY_READ_GAP	(3 * HZ)
+/* the MIPI output is disturbed for up to 200 ms after a read */
+#define LT6911C_SETTLE		msecs_to_jiffies(300)
 #define LT6911C_SELF_IRQ_MS	300
 
 static unsigned int self_irq_ms = LT6911C_SELF_IRQ_MS;
@@ -858,6 +860,32 @@ static int lt6911c_query_dv_timings(struct v4l2_subdev *sd, unsigned int pad,
 				struct v4l2_dv_timings *timings)
 {
 	struct lt6911c_state *lt6911c = to_state(sd);
+	unsigned long settled;
+
+	/*
+	 * Some switches raise no edge at all (576p50 -> 480p60, or 480p60 ->
+	 * 640x480 a few seconds after the previous change), leaving the old
+	 * mode in place and capture without frames. The streamer then starts
+	 * over, so look at the bridge when it asks for the timings.
+	 *
+	 * Not while streaming, and let the bridge settle before the caller can
+	 * start: a read disturbs the MIPI output, and the RV1126's capture
+	 * then stays shifted by part of a frame until the next start.
+	 */
+	mutex_lock(&lt6911c->confctl_mutex);
+	if (!lt6911c->streaming && !lt6911c->nosignal &&
+	    lt6911c->res_irq_requested) {
+		if (time_after(jiffies,
+			       lt6911c->last_read + LT6911C_QUERY_READ_GAP)) {
+			mod_delayed_work(system_wq,
+					 &lt6911c->delayed_work_res_change, 0);
+			flush_delayed_work(&lt6911c->delayed_work_res_change);
+		}
+		settled = lt6911c->last_read + LT6911C_SETTLE;
+		if (time_before(jiffies, settled))
+			msleep(jiffies_to_msecs(settled - jiffies));
+	}
+	mutex_unlock(&lt6911c->confctl_mutex);
 
 	/* as tc358743: no signal is -ENOLINK, which streamers wait out */
 	if (lt6911c->nosignal || !lt6911c->timings.bt.width)
@@ -911,21 +939,6 @@ static int lt6911c_s_stream(struct v4l2_subdev *sd, int enable)
 	mutex_unlock(&lt6911c->confctl_mutex);
 
 	enable_stream(sd, enable);
-
-	/*
-	 * Some switches raise no edge at all (576p50 -> 480p60, or 480p60 ->
-	 * 640x480 a few seconds after the previous change), leaving the old
-	 * mode in place and capture without frames. The streamer then restarts
-	 * capture, so look at the bridge when streaming starts. Rate-limited:
-	 * a stalled streamer restarts every two seconds or so.
-	 */
-	if (enable && lt6911c->res_irq_requested &&
-	    time_after(jiffies, lt6911c->last_read + LT6911C_STREAM_READ_GAP) &&
-	    !time_before(jiffies, READ_ONCE(lt6911c->quiet_until))) {
-		v4l2_dbg(1, debug, sd, "stream on: reading\n");
-		mod_delayed_work(system_wq, &lt6911c->delayed_work_res_change,
-				 LT6911C_EDGE_DELAY);
-	}
 
 	return 0;
 }
@@ -1244,6 +1257,7 @@ static void lt6911c_pause_detection(struct lt6911c_state *lt6911c)
 static void lt6911c_resume_detection(struct lt6911c_state *lt6911c)
 {
 	if (lt6911c->res_irq_requested) {
+		lt6911c->last_read = jiffies;	/* let the bridge boot first */
 		enable_irq(lt6911c->res_irq);
 		schedule_delayed_work(&lt6911c->delayed_work_res_change, HZ);
 	}
@@ -2201,9 +2215,9 @@ static void lt6911c_remove(struct i2c_client *client)
 	/*
 	 * Remove the "reset" attribute, which can queue the detection work,
 	 * then stop the work before unregistering the subdev: a detection in
-	 * flight ends with an event on the subdev's device node. s_stream
-	 * can still queue a read until the subdev is unregistered, so cancel
-	 * that once more afterwards.
+	 * flight ends with an event on the subdev's device node. A query of
+	 * the timings can still queue a read until the subdev is
+	 * unregistered, so cancel that once more afterwards.
 	 */
 	if (lt6911c->attrs_added)
 		device_remove_group(&client->dev, &lt6911c_attr_group);
