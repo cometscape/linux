@@ -473,7 +473,9 @@ static ssize_t show_audio_sampling_rate(struct device *dev,
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
     struct gsv1127x_state *gsv1127x = to_state(sd);
 
+    mutex_lock(&gsv1127x->confctl_mutex);
     gsv1127x->audio_sampling_rate = i2c_rd8(sd, AUDIO_SAMPLE_RATE); // 读取音频采样率寄存器，触发更新
+    mutex_unlock(&gsv1127x->confctl_mutex);
     return sprintf(buf, "%d\n", gsv1127x->audio_sampling_rate*1000);
 }
 
@@ -499,7 +501,9 @@ static ssize_t show_hdmi_out(struct device *dev,
     struct gsv1127x_state *gsv1127x = to_state(sd);
     int value;
 
+    mutex_lock(&gsv1127x->confctl_mutex);
     value = i2c_rd8(sd, HDMI_TX_HPD_STATUS);
+    mutex_unlock(&gsv1127x->confctl_mutex);
     return sprintf(buf, "%s\n", value ? HDMI_STATE_CONNECTED : HDMI_STATE_DISCONNECTED);
 }
 
@@ -1864,7 +1868,9 @@ static int gsv1127x_probe(struct i2c_client *client)
 	 * with no userspace help. The chip is already responding (chip-id and
 	 * firmware reads above succeeded).
 	 */
+	mutex_lock(&gsv1127x->confctl_mutex);
 	gsv1127x_program_default_edid(gsv1127x);
+	mutex_unlock(&gsv1127x->confctl_mutex);
 
 	if (gsv1127x->i2c_client->irq) {
 		v4l2_dbg(1, debug, sd, "cfg gsv1127x irq!\n");
