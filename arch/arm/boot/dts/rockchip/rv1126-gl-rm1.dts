@@ -192,18 +192,22 @@
 
 &cpu0 {
 	operating-points-v2 = <&cpu_opp_table>;
+	clock-frequency = <816000000>;
 };
 
 &cpu1 {
 	operating-points-v2 = <&cpu_opp_table>;
+	clock-frequency = <816000000>;
 };
 
 &cpu2 {
 	operating-points-v2 = <&cpu_opp_table>;
+	clock-frequency = <816000000>;
 };
 
 &cpu3 {
 	operating-points-v2 = <&cpu_opp_table>;
+	clock-frequency = <816000000>;
 };
 
 &emmc {
@@ -259,6 +263,7 @@
 	assigned-clock-rates = <125000000>, <0>, <25000000>;
 	clock_in_out = "input";
 	phy-handle = <&rgmii_phy>;
+	phy-supply = <&vcc3v3_sys>;
 	phy-mode = "rgmii";
 	pinctrl-names = "default";
 	pinctrl-0 = <&rgmiim1_miim &rgmiim1_bus2 &rgmiim1_bus4 &clk_out_ethernetm1_pins>;
