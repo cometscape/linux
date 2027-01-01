@@ -24,13 +24,13 @@
 		/*
 		 * Two LEDs behind one light pipe, both active-low (verified on
 		 * hardware): GPIO5_D3 white (inboard, near SoC), GPIO5_D2 blue
-		 * (outboard). The white LED lights solid at power-on like GL's
-		 * firmware ("ready"); the blue one is left for runtime status.
+		 * (outboard). The white LED blinks until userspace is ready
+		 * and turns it on; the blue one is left for runtime status.
 		 */
 		led-white {
 			label = "rm1pe:white:power";
 			gpios = <&gpio5 RK_PD3 GPIO_ACTIVE_LOW>;
-			linux,default-trigger = "default-on";
+			linux,default-trigger = "timer";
 		};
 
 		led-blue {
