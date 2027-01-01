@@ -899,7 +899,7 @@ static struct v4l2_subdev *get_remote_sensor(struct rkcif_stream *stream, u16 *i
 
 	local = &stream->vnode.vdev.entity.pads[0];
 	if (!local) {
-		v4l2_err(&stream->cifdev->v4l2_dev,
+		v4l2_dbg(1, rkcif_debug, &stream->cifdev->v4l2_dev,
 			 "%s: video pad[0] is null\n", __func__);
 		return NULL;
 	}
@@ -1831,7 +1831,7 @@ int rkcif_get_linetime(struct rkcif_stream *stream)
 	vblank_def = rkcif_get_sensor_vblank_def(cif_dev);
 	vblank_curr = rkcif_get_sensor_vblank(cif_dev);
 	if (!vblank_def || !vblank_curr) {
-		v4l2_err(&cif_dev->v4l2_dev,
+		v4l2_dbg(1, rkcif_debug, &cif_dev->v4l2_dev,
 			 "get vblank fail, vblank_def %d, vblank_curr %d\n",
 			 vblank_def, vblank_curr);
 		return -EINVAL;
@@ -8266,7 +8266,7 @@ int rkcif_update_sensor_info(struct rkcif_stream *stream)
 
 	sensor_sd = get_remote_sensor(stream, NULL);
 	if (!sensor_sd) {
-		v4l2_err(&stream->cifdev->v4l2_dev,
+		v4l2_dbg(1, rkcif_debug, &stream->cifdev->v4l2_dev,
 			 "%s: stream[%d] get remote sensor_sd failed!\n",
 			 __func__, stream->id);
 		return -ENODEV;
@@ -9699,7 +9699,7 @@ int rkcif_set_fmt(struct rkcif_stream *stream,
 			mutex_unlock(&dev->stream_lock);
 		stream->cif_fmt_in = cif_fmt_in;
 	} else {
-		v4l2_err(&stream->cifdev->v4l2_dev,
+		v4l2_dbg(1, rkcif_debug, &stream->cifdev->v4l2_dev,
 			 "terminal subdev does not exist\n");
 		return -EINVAL;
 	}
@@ -10346,7 +10346,7 @@ static int rkcif_enum_fmt_vid_cap_mplane(struct file *file, void *priv,
 					   &csi_info);
 		stream->cif_fmt_in = cif_fmt_in;
 	} else {
-		v4l2_err(&stream->cifdev->v4l2_dev,
+		v4l2_dbg(1, rkcif_debug, &stream->cifdev->v4l2_dev,
 			 "terminal subdev does not exist\n");
 		return -EINVAL;
 	}

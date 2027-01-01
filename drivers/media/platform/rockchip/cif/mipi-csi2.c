@@ -327,7 +327,7 @@ static int csi2_s_stream(struct v4l2_subdev *sd, int enable)
 
 	mutex_lock(&csi2->lock);
 
-	dev_err(csi2->dev, "stream %s, src_sd: %p, sd_name:%s\n",
+	dev_dbg(csi2->dev, "stream %s, src_sd: %p, sd_name:%s\n",
 		enable ? "on" : "off",
 		csi2->src_sd, csi2->src_sd->name);
 
@@ -338,7 +338,7 @@ static int csi2_s_stream(struct v4l2_subdev *sd, int enable)
 	if (csi2->stream_count != !enable)
 		goto update_count;
 
-	dev_err(csi2->dev, "stream %s\n", enable ? "ON" : "OFF");
+	dev_dbg(csi2->dev, "stream %s\n", enable ? "ON" : "OFF");
 
 	if (enable)
 		ret = csi2_start(csi2);
@@ -424,6 +424,8 @@ static int csi2_media_init(struct v4l2_subdev *sd)
 	csi2->crop.width = RKCIF_DEFAULT_WIDTH;
 	csi2->crop.height = RKCIF_DEFAULT_HEIGHT;
 	csi2->mbus.bus.mipi_csi2.num_data_lanes = 4;
+
+	sd->entity.function = MEDIA_ENT_F_VID_IF_BRIDGE;
 
 	return media_entity_pads_init(&sd->entity, num_pads, csi2->pad);
 }
