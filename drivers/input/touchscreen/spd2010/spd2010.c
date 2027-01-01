@@ -3060,8 +3060,6 @@ if (gpio_is_valid(misc_dev->reset_pin)) {
     goto err_pwr_off;
 }
 
-printk("## request reset pin\n");
-
 #if 0
 /* 这里的int_pin已经被 ssl_probe devm_gpiod_get 占用，无法被request */
 if(gpio_is_valid(misc_dev->int_pin)){
