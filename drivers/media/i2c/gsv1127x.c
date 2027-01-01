@@ -253,8 +253,6 @@ static void i2c_wr(struct v4l2_subdev *sd, u16 reg, u8 *values, u32 n)
 	for (i = 0; i < n; i++)
 		buf[i + 2] = values[i];
 
-    dev_info(&client->dev, "I2C write 0x%02x 0x%02x = 0x%02x",buf[0], buf[1], values[0]);
-    
 	err = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
 	if (err < 0) {
 		v4l2_err(sd, "%s: writing register 0x%x from 0x%x failed\n",
@@ -853,6 +851,11 @@ static int gsv1127x_get_detected_timings(struct v4l2_subdev *sd,
     val_h = i2c_rd8(sd, VBP_H);
     val_l = i2c_rd8(sd, VBP_L);
     vbp = ((val_h << 8) | val_l);
+
+	if (!hact || !vact) {
+		v4l2_dbg(1, debug, sd, "nothing connected\n");
+		return -EINVAL;
+	}
 
     if (!gsv1127x_rcv_supported_res(sd, hact, vact, frame_rate)) {
     //   gsv1127x->nosignal = true;
