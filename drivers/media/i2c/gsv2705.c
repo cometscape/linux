@@ -179,7 +179,7 @@ static int gsv2705_check_chip_id(struct gsv2705 *gsv)
 
 	id = (hi << 8) | lo;
 	if (id != GSV2705_CHIP_ID) {
-		dev_err(&gsv->client->dev, "bad chip id 0x%04x (expected 0x%04x)\n",
+		dev_dbg(&gsv->client->dev, "bad chip id 0x%04x (expected 0x%04x)\n",
 			id, GSV2705_CHIP_ID);
 		return -ENODEV;
 	}
