@@ -183,6 +183,15 @@
 		};
 	};
 
+	vcc3v3_sys: regulator-vcc3v3-sys {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc3v3_sys";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+	};
+
 	/* VBUS for the USB-A host port */
 	vcc5v0_u2host: regulator-vcc5v0-u2host {
 		compatible = "regulator-fixed";
@@ -318,6 +327,7 @@
 &gmac {
 	clock_in_out = "output";
 	phy-handle = <&rgmii_phy>;
+	phy-supply = <&vcc3v3_sys>;
 	/* RGMII clock delays are applied in the SoC via tx_delay/rx_delay */
 	phy-mode = "rgmii";
 	pinctrl-names = "default";
