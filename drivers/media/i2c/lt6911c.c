@@ -618,12 +618,12 @@ static int lt6911c_get_detected_timings(struct v4l2_subdev *sd,
 	bt->vbackporch = vbp;
 	fps = fps_calc(bt);
 
-	v4l2_info(sd, "act:%dx%d, total:%dx%d, pixclk:%d, fps:%d\n",
+	v4l2_dbg(1, debug, sd, "act:%dx%d, total:%dx%d, pixclk:%d, fps:%d\n",
 			hact, vact, htotal, vtotal, pixel_clock, fps);
-	v4l2_info(sd, "hfp:%d, hs:%d, hbp:%d, vfp:%d, vs:%d, vbp:%d\n",
+	v4l2_dbg(1, debug, sd, "hfp:%d, hs:%d, hbp:%d, vfp:%d, vs:%d, vbp:%d\n",
 			bt->hfrontporch, bt->hsync, bt->hbackporch,
 			bt->vfrontporch, bt->vsync, bt->vbackporch);
-	v4l2_info(sd, "inerlaced:%d,\n", bt->interlaced);
+	v4l2_dbg(1, debug, sd, "interlaced:%d\n", bt->interlaced);
 
 	return 0;
 }
